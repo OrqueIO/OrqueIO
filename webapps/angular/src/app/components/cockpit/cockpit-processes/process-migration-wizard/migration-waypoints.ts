@@ -541,8 +541,11 @@ export function normalizeToPerimeter(
     const endDx = Math.abs(last.x - secondLast.x);
     const endDy = Math.abs(last.y - secondLast.y);
     const endIsVertical = endDy > endDx;
+    const endIsOrthogonal = (endDx < 0.01 || endDy < 0.01);
+    const needsEndSideChange = endSide !== undefined && endT !== undefined;
 
-    if (endIsVertical) {
+    if (endIsOrthogonal && !needsEndSideChange) {
+    } else if (endIsVertical) {
       const x = last.x;
       const inXRange = x >= targetRect.left && x <= targetRect.left + targetRect.width;
       if (inXRange) {
@@ -836,7 +839,7 @@ export function repairWaypoints(
     }
   }
 
-  return result;
+  return enforceValidRoute(result, newSourceRect, newTargetRect, startSide, startT, endSide, endT, true).points;
 }
 
 /**
@@ -1026,6 +1029,84 @@ export const snapToSideMiddle = nearestAnchorSnap;
  * @param targetRect - Target shape rectangle (for endpoint normalization)
  * @returns New waypoints with segment moved and endpoints normalized
  */
+/**
+ * Route contract shared by all drag operations (I1-I5):
+ * I1 endpoints on their shape perimeter, I3 no waypoint inside a shape,
+ * I4 orthogonal segments, I5 no duplicate or collinear consecutive points.
+ */
+function isValidRoute(points: Point[], sourceRect: Rect, targetRect: Rect): boolean {
+  if (points.length < 2) return false;
+  const onPerimeter = (p: Point, r: Rect): boolean => {
+    const tol = 1;
+    const onV = Math.abs(p.x - r.left) < tol || Math.abs(p.x - (r.left + r.width)) < tol;
+    const onH = Math.abs(p.y - r.top) < tol || Math.abs(p.y - (r.top + r.height)) < tol;
+    const inX = p.x >= r.left - tol && p.x <= r.left + r.width + tol;
+    const inY = p.y >= r.top - tol && p.y <= r.top + r.height + tol;
+    return (onV && inY) || (onH && inX);
+  };
+  const inside = (p: Point, r: Rect): boolean =>
+    p.x > r.left + 0.5 && p.x < r.left + r.width - 0.5 && p.y > r.top + 0.5 && p.y < r.top + r.height - 0.5;
+  if (!onPerimeter(points[0], sourceRect) || !onPerimeter(points[points.length - 1], targetRect)) return false;
+  for (let i = 1; i < points.length - 1; i++) {
+    if (inside(points[i], sourceRect) || inside(points[i], targetRect)) return false;
+  }
+  for (let i = 0; i < points.length - 1; i++) {
+    const dx = Math.abs(points[i + 1].x - points[i].x);
+    const dy = Math.abs(points[i + 1].y - points[i].y);
+    if (dx >= 0.01 && dy >= 0.01) return false;
+    if (dx < 0.01 && dy < 0.01) return false;
+  }
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[i - 1], b = points[i], c = points[i + 1];
+    if (Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) < 0.01) return false;
+  }
+  return true;
+}
+
+function redockEndpoints(points: Point[], sourceRect: Rect, targetRect: Rect,
+                         startSide: Side, startT: number, endSide: Side, endT: number): Point[] {
+  const result = [...points];
+  const leg = (dock: Point, side: Side, next: Point): Point | null => {
+    if (Math.abs(dock.x - next.x) < 0.01 || Math.abs(dock.y - next.y) < 0.01) return null;
+    return (side === 'top' || side === 'bottom') ? { x: dock.x, y: next.y } : { x: next.x, y: dock.y };
+  };
+  const start = sideAndTToPoint(sourceRect, startSide, startT);
+  if (Math.abs(start.x - result[0].x) > 0.5 || Math.abs(start.y - result[0].y) > 0.5) {
+    result[0] = start;
+    const corner = leg(start, startSide, result[1]);
+    if (corner) result.splice(1, 0, corner);
+  }
+  const end = sideAndTToPoint(targetRect, endSide, endT);
+  const last = result.length - 1;
+  if (Math.abs(end.x - result[last].x) > 0.5 || Math.abs(end.y - result[last].y) > 0.5) {
+    result[last] = end;
+    const corner = leg(end, endSide, result[last - 1]);
+    if (corner) result.splice(last, 0, corner);
+  }
+  return cleanWaypoints(result);
+}
+
+function enforceValidRoute(points: Point[], sourceRect: Rect, targetRect: Rect,
+                           startSide: Side, startT: number, endSide: Side, endT: number,
+                           tryRedock: boolean): { points: Point[]; startSide: Side; startT: number; endSide: Side; endT: number } {
+  if (isValidRoute(points, sourceRect, targetRect)) {
+    return { points, startSide, startT, endSide, endT };
+  }
+  if (tryRedock && points.length >= 2) {
+    const redocked = redockEndpoints(points, sourceRect, targetRect, startSide, startT, endSide, endT);
+    if (isValidRoute(redocked, sourceRect, targetRect)) {
+      return { points: redocked, startSide, startT, endSide, endT };
+    }
+  }
+  const reset = initialWaypoints(sourceRect, targetRect, startSide, startT, endSide, endT);
+  if (isValidRoute(reset, sourceRect, targetRect)) {
+    return { points: reset, startSide, startT, endSide, endT };
+  }
+  const plain = initialWaypoints(sourceRect, targetRect);
+  const sides = extractDockSides(plain, sourceRect, targetRect);
+  return { points: plain, startSide: sides.startSide, startT: sides.startT, endSide: sides.endSide, endT: sides.endT };
+}
+
 export function moveSegment(
   points: Point[],
   segmentIndex: number,
@@ -1128,7 +1209,7 @@ export function moveSegment(
       currentStartSide = newStartSide;
       currentStartT = newStartT;
 
-      if (newPoints.length > 2) {
+      if (points.length > 2) {
         newPoints[segmentIndex] = { x: seg.a.x, y: newY };
         newPoints[segmentIndex + 1] = { x: seg.b.x, y: newY };
       }
@@ -1154,7 +1235,7 @@ export function moveSegment(
       currentEndT = newEndT;
 
       // Apply delta to segment waypoints (BUGFIX: was missing)
-      if (newPoints.length > 2) {
+      if (points.length > 2) {
         newPoints[segmentIndex] = { x: seg.a.x, y: newY };
         newPoints[segmentIndex + 1] = { x: seg.b.x, y: newY };
       }
@@ -1201,7 +1282,7 @@ export function moveSegment(
       currentStartSide = newStartSide;
       currentStartT = newStartT;
 
-      if (newPoints.length > 2) {
+      if (points.length > 2) {
         newPoints[segmentIndex] = { x: newX, y: seg.a.y };
         newPoints[segmentIndex + 1] = { x: newX, y: seg.b.y };
       }
@@ -1226,7 +1307,7 @@ export function moveSegment(
       currentEndSide = newEndSide;
       currentEndT = newEndT;
 
-      if (newPoints.length > 2) {
+      if (points.length > 2) {
         newPoints[segmentIndex] = { x: newX, y: seg.a.y };
         newPoints[segmentIndex + 1] = { x: newX, y: seg.b.y };
       }
@@ -1245,13 +1326,7 @@ export function moveSegment(
                                        currentStartSide, currentStartT, currentEndSide, currentEndT);
   }
 
-  return {
-    points: finalPoints,
-    startSide: currentStartSide,
-    startT: currentStartT,
-    endSide: currentEndSide,
-    endT: currentEndT
-  };
+  return enforceValidRoute(finalPoints, sourceRect, targetRect, currentStartSide, currentStartT, currentEndSide, currentEndT, true);
 }
 
 /**
@@ -1402,13 +1477,7 @@ export function moveDock(
 
     const finalPoints = normalizeToPerimeter(newPoints, sourceRect, targetRect, newStartSide, newStartT, newEndSide, newEndT);
 
-    return {
-      startSide: newStartSide,
-      startT: newStartT,
-      endSide: newEndSide,
-      endT: newEndT,
-      points: finalPoints
-    };
+    return enforceValidRoute(finalPoints, sourceRect, targetRect, newStartSide, newStartT, newEndSide, newEndT, true);
   }
 
   const nearest = nearestPerimeterPoint(movingRect, pointerPoint, true);
@@ -1436,13 +1505,7 @@ export function moveDock(
 
   const finalPoints = normalizeToPerimeter(newPoints, sourceRect, targetRect, newStartSide, newStartT, newEndSide, newEndT);
 
-  return {
-    startSide: newStartSide,
-    startT: newStartT,
-    endSide: newEndSide,
-    endT: newEndT,
-    points: finalPoints
-  };
+  return enforceValidRoute(finalPoints, sourceRect, targetRect, newStartSide, newStartT, newEndSide, newEndT, true);
 }
 
 /**
