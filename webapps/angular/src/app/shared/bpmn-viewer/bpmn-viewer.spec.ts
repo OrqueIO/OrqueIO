@@ -2049,3 +2049,116 @@ describe('BpmnViewerComponent — Update event trigger checkbox (isSourceViewer)
     });
   });
 });
+
+describe('BpmnViewerComponent — valid mapping badge click opens popover for user task with timeout listener', () => {
+  beforeAll(() => initTestEnvironment());
+
+  let comp: any;
+  let elements: Record<string, { id: string; type: string; businessObject: any }>;
+  let badgeButtons: Map<string, HTMLElement>;
+
+  const sourceXml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn">
+  <bpmn:process id="Process_1">
+    <bpmn:userTask id="Task_Timeout" name="Task with timeout">
+      <bpmn:extensionElements>
+        <camunda:taskListener expression="\${true}" event="timeout" id="timeout-reminder">
+          <bpmn:timerEventDefinition>
+            <bpmn:timeDuration>PT24H</bpmn:timeDuration>
+          </bpmn:timerEventDefinition>
+        </camunda:taskListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:userTask id="Task_Plain" name="Plain task" />
+    <bpmn:boundaryEvent id="Boundary_Timer" attachedToRef="Task_Plain">
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration>PT24H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+  </bpmn:process>
+</bpmn:definitions>`;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [BpmnViewerComponent],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(BpmnViewerComponent);
+    comp = fixture.componentInstance as any;
+    fixture.detectChanges();
+
+    elements = {
+      Task_Timeout: { id: 'Task_Timeout', type: 'bpmn:UserTask', businessObject: { name: 'Task with timeout' } },
+      Task_Plain: { id: 'Task_Plain', type: 'bpmn:UserTask', businessObject: { name: 'Plain task' } },
+      Boundary_Timer: { id: 'Boundary_Timer', type: 'bpmn:BoundaryEvent', businessObject: { name: '' } },
+    };
+    comp.viewer.get('elementRegistry').get.mockImplementation((id: string) => elements[id] ?? null);
+
+    badgeButtons = new Map();
+    comp.viewer.get('overlays').add.mockImplementation((id: string, config: any) => {
+      if (config?.html?.tagName === 'BUTTON') {
+        document.body.appendChild(config.html);
+        badgeButtons.set(id, config.html);
+      }
+      return `ov-${id}`;
+    });
+
+    comp.xml = sourceXml;
+    comp.isSourceViewer = true;
+    comp.editableInstructions = [
+      { sourceActivityIds: ['Task_Timeout'], targetActivityIds: ['Task_Timeout'], updateEventTrigger: false },
+      { sourceActivityIds: ['Task_Plain'], targetActivityIds: ['Task_Plain'], updateEventTrigger: false },
+      { sourceActivityIds: ['Boundary_Timer'], targetActivityIds: ['Boundary_Timer'], updateEventTrigger: false },
+    ];
+    comp.activityBadges = [
+      { activityId: 'Task_Timeout', migrationStatus: 'valid' },
+      { activityId: 'Task_Plain', migrationStatus: 'valid' },
+      { activityId: 'Boundary_Timer', migrationStatus: 'valid' },
+    ];
+    comp.updateBadges();
+  });
+
+  afterEach(() => {
+    document.querySelectorAll('.bpmn-mapping-popover').forEach(el => el.remove());
+    badgeButtons.forEach(btn => btn.remove());
+    vi.clearAllMocks();
+  });
+
+  it('opens the popover with an unchecked "Update event trigger" checkbox for a user task with a timeout listener', () => {
+    const badge = badgeButtons.get('Task_Timeout');
+    expect(badge?.classList.contains('bpmn-badge-migration--valid')).toBe(true);
+
+    badge!.click();
+
+    const popover = document.querySelector('.bpmn-mapping-popover');
+    expect(popover).not.toBeNull();
+    const checkbox = popover!.querySelector<HTMLInputElement>('.bpmn-mapping-popover__checkbox input[type="checkbox"]');
+    const label = popover!.querySelector('.bpmn-mapping-popover__checkbox span');
+    expect(checkbox).not.toBeNull();
+    expect(label?.textContent).toBe('Update event trigger');
+    expect(checkbox!.checked).toBe(false);
+    expect(checkbox!.disabled).toBe(false);
+  });
+
+  it('does not open the popover for a user task without a timeout listener (unchanged behavior)', () => {
+    const badge = badgeButtons.get('Task_Plain');
+    expect(badge?.classList.contains('bpmn-badge-migration--valid')).toBe(true);
+
+    badge!.click();
+
+    expect(document.querySelector('.bpmn-mapping-popover')).toBeNull();
+  });
+
+  it('still opens the popover with the checkbox for a timer boundary event (non-regression)', () => {
+    const badge = badgeButtons.get('Boundary_Timer');
+    expect(badge?.classList.contains('bpmn-badge-migration--valid')).toBe(true);
+
+    badge!.click();
+
+    const popover = document.querySelector('.bpmn-mapping-popover');
+    expect(popover).not.toBeNull();
+    const checkbox = popover!.querySelector<HTMLInputElement>('.bpmn-mapping-popover__checkbox input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    expect(checkbox!.checked).toBe(false);
+  });
+});
