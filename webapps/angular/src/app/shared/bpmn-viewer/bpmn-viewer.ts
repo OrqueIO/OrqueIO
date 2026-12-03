@@ -1177,7 +1177,11 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       return true;
     }
 
-    // Also show popover for variant C (parent error dependency)
+    if (element !== null && element.type === 'bpmn:UserTask' && this.isSourceViewer
+        && getEventTriggerState(this.getBpmnDomElement(activityId)).available) {
+      return true;
+    }
+
     let targetActivityId = activityId;
     const instruction = this.editableInstructions?.find(instr =>
       instr.sourceActivityIds[0] === activityId || instr.targetActivityIds[0] === activityId
