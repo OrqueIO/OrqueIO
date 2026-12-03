@@ -138,6 +138,8 @@
                   [migrationReport]="migrationReport()"
                   [editableInstructions]="editableInstructions()"
                   [isSourceViewer]="true"
+                  [targetElementNames]="targetElementNames()"
+                  [targetMultiInstanceDependencies]="targetMultiInstanceDependencies()"
                   [hoveredMappingSourceId]="hoveredSourceActivityId()"
                   [hoveredRemoveButtonActivityIds]="hoveredRemoveButtonSource()"
                   [showResetButton]="true"
@@ -146,7 +148,9 @@
                   (selectMappedActivity)="onSelectMappedActivity($event)"
                   (elementHover)="onElementHover($event)"
                   (backgroundClick)="onCancelMapping()"
-                  (viewerReady)="onSourceViewerReady()">
+                  (viewerReady)="onSourceViewerReady()"
+                  (navigationChange)="onSourceNavigationChange($event)"
+                  (updateEventTriggerChange)="onUpdateEventTriggerChange($event)">
                 </app-bpmn-viewer>
               } @else {
                 <div class="diagram-empty">{{ 'migration.selectSourceDiagram' | translate }}</div>
@@ -166,13 +170,15 @@
                   [editableInstructions]="editableInstructions()"
                   [enableMappingButtons]="enableMappingButtons()"
                   [mappedActivityIds]="mappedTargetActivityIds()"
+                  [targetMultiInstanceDependencies]="targetMultiInstanceDependencies()"
                   [hoveredMappingSourceId]="hoveredTargetActivityId()"
                   [showResetButton]="true"
                   (selectTarget)="onSelectTarget($event)"
                   (deleteMapping)="onDeleteMapping($event)"
                   (elementHover)="onElementHover($event)"
                   (backgroundClick)="onCancelMapping()"
-                  (viewerReady)="onTargetViewerReady()">
+                  (viewerReady)="onTargetViewerReady()"
+                  (navigationChange)="onTargetNavigationChange($event)">
                 </app-bpmn-viewer>
               } @else {
                 <div class="diagram-empty">{{ 'migration.selectTargetDiagram' | translate }}</div>
@@ -278,11 +284,11 @@
                 [disabled]="!canGoToSetVariables()"
                 (click)="onGoToSetVariables()"
                 [attr.aria-describedby]="shouldShowUnmappedWarning() ? 'unmapped-activities-warning' : (setVariablesDisabledReason() ? 'set-variables-disabled-reason' : null)"
-                [title]="setVariablesDisabledReason() ? (setVariablesDisabledReason()! | translate) : ''">
+                [title]="detailedDisabledReason() || (setVariablesDisabledReason() ? (setVariablesDisabledReason()! | translate) : '')">
                 {{ 'migration.setVariables' | translate }} →
               </button>
               @if (setVariablesDisabledReason()) {
-                <span id="set-variables-disabled-reason" class="sr-only">{{ setVariablesDisabledReason()! | translate }}</span>
+                <span id="set-variables-disabled-reason" class="sr-only">{{ detailedDisabledReason() || (setVariablesDisabledReason()! | translate) }}</span>
               }
             </div>
           </div>

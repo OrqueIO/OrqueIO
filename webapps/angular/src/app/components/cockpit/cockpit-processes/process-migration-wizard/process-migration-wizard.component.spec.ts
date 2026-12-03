@@ -1,6 +1,6 @@
 import 'zone.js';
 import 'zone.js/testing';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { of, throwError, Subject, delay } from 'rxjs';
@@ -466,7 +466,7 @@ describe('ProcessMigrationWizardComponent', () => {
     expect(userTaskInstruction?.updateEventTrigger).toBe(false);
   });
 
-  it('should set updateEventTrigger=true for receive tasks', () => {
+  it('should set updateEventTrigger=false for receive tasks without messageRef (ticket #322 fix)', () => {
     const xmlWithReceiveTask = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL">
   <bpmn2:process id="test">
@@ -500,7 +500,7 @@ describe('ProcessMigrationWizardComponent', () => {
     const receiveInstruction = instructions.find(i => i.sourceActivityIds.includes('ReceiveTask_1'));
     const userTaskInstruction = instructions.find(i => i.sourceActivityIds.includes('UserTask_1'));
 
-    expect(receiveInstruction?.updateEventTrigger).toBe(true);
+    expect(receiveInstruction?.updateEventTrigger).toBe(false);
     expect(userTaskInstruction?.updateEventTrigger).toBe(false);
   });
 
@@ -1856,26 +1856,224 @@ describe('ProcessMigrationWizardComponent', () => {
     });
   });
 
-  describe('applyUpdateEventTriggerFlags optimization', () => {
+  describe('updateEventTrigger flag handling (ticket #322)', () => {
     const xmlWithMixedActivities = `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL">
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn">
+  <bpmn2:message id="Msg1" name="Message1"/>
   <bpmn2:process id="test">
     <bpmn2:intermediateCatchEvent id="MessageEvent_1">
       <bpmn2:messageEventDefinition/>
     </bpmn2:intermediateCatchEvent>
-    <bpmn2:receiveTask id="ReceiveTask_1"/>
+    <bpmn2:receiveTask id="ReceiveTask_NoRef"/>
+    <bpmn2:receiveTask id="ReceiveTask_WithRef" messageRef="Msg1"/>
     <bpmn2:userTask id="UserTask_1"/>
-    <bpmn2:userTask id="UserTask_2"/>
-    <bpmn2:boundaryEvent id="BoundaryEvent_1" attachedToRef="UserTask_1">
+    <bpmn2:userTask id="UserTask_WithTimeout">
+      <bpmn2:extensionElements>
+        <camunda:taskListener event="timeout" class="Foo"/>
+      </bpmn2:extensionElements>
+    </bpmn2:userTask>
+    <bpmn2:boundaryEvent id="BoundaryMessage_1" attachedToRef="UserTask_1">
       <bpmn2:messageEventDefinition/>
     </bpmn2:boundaryEvent>
-    <bpmn2:boundaryEvent id="BoundaryEvent_2" attachedToRef="UserTask_2">
+    <bpmn2:boundaryEvent id="BoundaryTimer_1" attachedToRef="UserTask_1">
       <bpmn2:timerEventDefinition/>
     </bpmn2:boundaryEvent>
+    <bpmn2:boundaryEvent id="BoundaryConditional_1" attachedToRef="UserTask_1">
+      <bpmn2:conditionalEventDefinition/>
+    </bpmn2:boundaryEvent>
+    <bpmn2:boundaryEvent id="BoundaryError_1" attachedToRef="UserTask_1">
+      <bpmn2:errorEventDefinition/>
+    </bpmn2:boundaryEvent>
+    <bpmn2:intermediateCatchEvent id="LinkEvent_1">
+      <bpmn2:linkEventDefinition name="Link1"/>
+    </bpmn2:intermediateCatchEvent>
   </bpmn2:process>
 </bpmn2:definitions>`;
 
-    it('should produce identical flags for activities with message events and receive tasks', () => {
+    it('receiveTask without messageRef -> updateEventTrigger=false, no instructions with true', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['ReceiveTask_NoRef'], targetActivityIds: ['ReceiveTask_NoRef'], updateEventTrigger: false }
+        ]
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      const instructions = component.editableInstructions();
+      const receiveTask = instructions.find(i => i.sourceActivityIds.includes('ReceiveTask_NoRef'));
+
+      expect(receiveTask?.updateEventTrigger).toBe(false);
+      // Verify NO instruction has updateEventTrigger=true
+      expect(instructions.every(i => !i.updateEventTrigger)).toBe(true);
+    });
+
+    it('receiveTask with messageRef -> updateEventTrigger=true (default checked)', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+        ]
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      const instructions = component.editableInstructions();
+      const receiveTask = instructions.find(i => i.sourceActivityIds.includes('ReceiveTask_WithRef'));
+
+      expect(receiveTask?.updateEventTrigger).toBe(true);
+    });
+
+    it('boundary timer -> updateEventTrigger=false (visible but unchecked by default)', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['BoundaryTimer_1'], targetActivityIds: ['BoundaryTimer_1'], updateEventTrigger: false }
+        ]
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      const instructions = component.editableInstructions();
+      const boundaryTimer = instructions.find(i => i.sourceActivityIds.includes('BoundaryTimer_1'));
+
+      expect(boundaryTimer?.updateEventTrigger).toBe(false);
+    });
+
+    it('boundary conditional -> updateEventTrigger=true (forced by engine)', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['BoundaryConditional_1'], targetActivityIds: ['BoundaryConditional_1'], updateEventTrigger: true }
+        ]
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      const instructions = component.editableInstructions();
+      const boundaryConditional = instructions.find(i => i.sourceActivityIds.includes('BoundaryConditional_1'));
+
+      // Engine returns true, wizard keeps it
+      expect(boundaryConditional?.updateEventTrigger).toBe(true);
+    });
+
+    it('boundary error/escalation/compensation and link event -> updateEventTrigger=false (no persistent trigger)', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['BoundaryError_1'], targetActivityIds: ['BoundaryError_1'], updateEventTrigger: false },
+          { sourceActivityIds: ['LinkEvent_1'], targetActivityIds: ['LinkEvent_1'], updateEventTrigger: false }
+        ]
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      const instructions = component.editableInstructions();
+      const boundaryError = instructions.find(i => i.sourceActivityIds.includes('BoundaryError_1'));
+      const linkEvent = instructions.find(i => i.sourceActivityIds.includes('LinkEvent_1'));
+
+      expect(boundaryError?.updateEventTrigger).toBe(false);
+      expect(linkEvent?.updateEventTrigger).toBe(false);
+    });
+
+    it('user task with timeout listener -> updateEventTrigger=false (visible but unchecked)', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['UserTask_WithTimeout'], targetActivityIds: ['UserTask_WithTimeout'], updateEventTrigger: false }
+        ]
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      const instructions = component.editableInstructions();
+      const userTaskWithTimeout = instructions.find(i => i.sourceActivityIds.includes('UserTask_WithTimeout'));
+
+      expect(userTaskWithTimeout?.updateEventTrigger).toBe(false);
+    });
+
+    it('manual mapping of receiveTask without messageRef -> updateEventTrigger=false', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: []
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      // Manual mapping: user creates mapping from ReceiveTask_NoRef to Target_1
+      component.onCreateMapping('ReceiveTask_NoRef');
+      component.onSelectTarget('Target_1');
+
+      const instructions = component.editableInstructions();
+      const manualInstruction = instructions.find(i => i.sourceActivityIds.includes('ReceiveTask_NoRef'));
+
+      expect(manualInstruction?.updateEventTrigger).toBe(false);
+    });
+
+    it('message events are checked by default (message boundary, intermediate, receiveTask with ref)', () => {
       processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
       processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
       migrationService.generateMigrationPlan.mockReturnValue(of({
@@ -1883,39 +2081,59 @@ describe('ProcessMigrationWizardComponent', () => {
         targetProcessDefinitionId: 'pd1:2',
         instructions: [
           { sourceActivityIds: ['MessageEvent_1'], targetActivityIds: ['MessageEvent_1'], updateEventTrigger: false },
-          { sourceActivityIds: ['ReceiveTask_1'], targetActivityIds: ['ReceiveTask_1'], updateEventTrigger: false },
-          { sourceActivityIds: ['UserTask_1'], targetActivityIds: ['UserTask_1'], updateEventTrigger: false },
-          { sourceActivityIds: ['UserTask_2'], targetActivityIds: ['UserTask_2'], updateEventTrigger: false },
-          { sourceActivityIds: ['BoundaryEvent_1'], targetActivityIds: ['BoundaryEvent_1'], updateEventTrigger: false },
-          { sourceActivityIds: ['BoundaryEvent_2'], targetActivityIds: ['BoundaryEvent_2'], updateEventTrigger: false }
+          { sourceActivityIds: ['BoundaryMessage_1'], targetActivityIds: ['BoundaryMessage_1'], updateEventTrigger: false },
+          { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
         ]
       }));
       migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
 
       fixture.detectChanges();
-
       component.onSourceKeyChange('OrderProcess');
       component.onSourceVersionChange(1);
       component.onTargetKeyChange('OrderProcess');
       component.onTargetVersionChange(2);
-
       fixture.detectChanges();
 
       const instructions = component.editableInstructions();
 
       const messageEvent = instructions.find(i => i.sourceActivityIds.includes('MessageEvent_1'));
-      const receiveTask = instructions.find(i => i.sourceActivityIds.includes('ReceiveTask_1'));
-      const userTask1 = instructions.find(i => i.sourceActivityIds.includes('UserTask_1'));
-      const userTask2 = instructions.find(i => i.sourceActivityIds.includes('UserTask_2'));
-      const boundaryEventMessage = instructions.find(i => i.sourceActivityIds.includes('BoundaryEvent_1'));
-      const boundaryEventTimer = instructions.find(i => i.sourceActivityIds.includes('BoundaryEvent_2'));
+      const boundaryMessage = instructions.find(i => i.sourceActivityIds.includes('BoundaryMessage_1'));
+      const receiveTaskWithRef = instructions.find(i => i.sourceActivityIds.includes('ReceiveTask_WithRef'));
 
+      // All message-related activities should be checked by default
       expect(messageEvent?.updateEventTrigger).toBe(true);
-      expect(receiveTask?.updateEventTrigger).toBe(true);
-      expect(userTask1?.updateEventTrigger).toBe(false);
-      expect(userTask2?.updateEventTrigger).toBe(false);
-      expect(boundaryEventMessage?.updateEventTrigger).toBe(true);
-      expect(boundaryEventTimer?.updateEventTrigger).toBe(false);
+      expect(boundaryMessage?.updateEventTrigger).toBe(true);
+      expect(receiveTaskWithRef?.updateEventTrigger).toBe(true);
+    });
+
+    it('generateMigrationPlan request does NOT send updateEventTriggers: true', () => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: xmlWithMixedActivities }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+
+      // Spy on generateMigrationPlan to capture request
+      const generatePlanSpy = vi.spyOn(migrationService, 'generateMigrationPlan');
+      generatePlanSpy.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: []
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+
+      // Verify generateMigrationPlan was called
+      expect(generatePlanSpy).toHaveBeenCalled();
+
+      // Get the request object
+      const request = generatePlanSpy.mock.calls[0][0];
+
+      // Verify updateEventTriggers is either undefined or false (NOT true)
+      expect(request.updateEventTriggers).not.toBe(true);
     });
 
     it('should call DOMParser.parseFromString at most once for a plan with 300 instructions', () => {
@@ -2071,5 +2289,964 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       expect(task1?.updateEventTrigger).toBe(false);
       expect(nonExistent?.updateEventTrigger).toBe(false);
     });
+  });
+
+  describe('Linked diagrams navigation', () => {
+    const validBpmnXml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL">
+  <bpmn2:process id="test">
+    <bpmn2:userTask id="Task_1"/>
+  </bpmn2:process>
+</bpmn2:definitions>`;
+
+    beforeEach(()=> {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of({ bpmn20Xml: validBpmnXml }));
+      processDefinitionService.getActivityStatistics.mockReturnValue(of([]));
+      migrationService.generateMigrationPlan.mockReturnValue(of({
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: []
+      }));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+    });
+
+    it('should not create ping-pong loop when applying linked navigation', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = { navigateToPath: vi.fn().mockReturnValue(1), getLinkedNavigationPath: vi.fn().mockReturnValue([]) };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      // Simulate navigation from source
+      component.onSourceNavigationChange({ path: ['Sub_1'], depth: 1, breadcrumb: ['Root', 'Sub 1'] });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledOnce();
+
+      // Simulate the navigation event emitted by target during sync - should be ignored
+      component.onTargetNavigationChange({ path: ['Sub_1'], depth: 1, breadcrumb: ['Root', 'Sub 1'] });
+
+      // navigateToPath should still have been called only once (no ping-pong)
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledOnce();
+    });
+
+    it('should not sync when link diagrams navigation is disabled', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(false);
+
+      const mockTargetViewer = { navigateToPath: vi.fn(), getLinkedNavigationPath: vi.fn().mockReturnValue([]) };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({ path: ['Sub_1'], depth: 1, breadcrumb: ['Root', 'Sub 1'] });
+
+      expect(mockTargetViewer.navigateToPath).not.toHaveBeenCalled();
+    });
+
+    it('should sync drilldown by navigating through full path', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = { navigateToPath: vi.fn().mockReturnValue(2), getLinkedNavigationPath: vi.fn().mockReturnValue([]) };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1', 'Sub_1_1'],
+        depth: 2,
+        breadcrumb: ['Root', 'Sub 1', 'Sub 1.1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledWith(['Sub_1', 'Sub_1_1']);
+    });
+
+    it('should stop at achieved depth if path navigation fails partway', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = {
+        navigateToPath: vi.fn().mockReturnValue(1), // Only reached depth 1
+        getLinkedNavigationPath: vi.fn().mockReturnValue([])
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1', 'Sub_1_1'],
+        depth: 2,
+        breadcrumb: ['Root', 'Sub 1', 'Sub 1.1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledWith(['Sub_1', 'Sub_1_1']);
+      // Should stop at depth 1 without throwing error
+    });
+
+    it('should navigate target to root when source goes to root', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = {
+        navigateToPath: vi.fn().mockReturnValue(0),
+        getLinkedNavigationPath: vi.fn().mockReturnValue(['Sub_1', 'Sub_2'])
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: [],
+        depth: 0,
+        breadcrumb: []
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledWith([]);
+    });
+
+    it('should navigate drilldown when other side is at lower depth', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = { navigateUp: vi.fn(), navigateToPath: vi.fn().mockReturnValue(1), getLinkedNavigationPath: vi.fn().mockReturnValue([]) };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1'],
+        depth: 1,
+        breadcrumb: ['Root', 'Sub 1']
+      });
+
+      expect(mockTargetViewer.navigateUp).not.toHaveBeenCalled();
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledWith(['Sub_1']);
+    });
+
+    it('should reset both viewers to root when definition changes', async () => {
+      fixture.detectChanges();
+
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+
+      await new Promise(resolve => setTimeout(resolve, 100));
+      fixture.detectChanges();
+
+      const mockSourceViewer = { navigateToRoot: vi.fn() };
+      const mockTargetViewer = { navigateToRoot: vi.fn() };
+      component['sourceViewerComponent'] = mockSourceViewer as any;
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceVersionChange(3);
+
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      expect(mockSourceViewer.navigateToRoot).toHaveBeenCalledOnce();
+      expect(mockTargetViewer.navigateToRoot).toHaveBeenCalledOnce();
+    });
+
+    it('should release guard after exception in syncNavigationToTarget', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = {
+        getLinkedNavigationPath: vi.fn().mockReturnValue([]),
+        navigateToPath: vi.fn(() => {
+          throw new Error('Navigation error');
+        })
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      // Should not throw and guard should be released
+      expect(() => {
+        component.onSourceNavigationChange({
+          path: ['Sub_1'],
+          depth: 1,
+          breadcrumb: ['Root', 'Sub 1']
+        });
+      }).toThrow('Navigation error');
+
+      // Guard should be released, so next call should work
+      mockTargetViewer.navigateToPath.mockReturnValue(1);
+      component.onSourceNavigationChange({
+        path: ['Sub_1'],
+        depth: 1,
+        breadcrumb: ['Root', 'Sub 1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledTimes(2);
+    });
+
+    it('should navigate through 2 levels of nested subprocesses', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = {
+        navigateToPath: vi.fn().mockReturnValue(2),
+        getLinkedNavigationPath: vi.fn().mockReturnValue([])
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1', 'Sub_1_1'],
+        depth: 2,
+        breadcrumb: ['Root', 'Sub 1', 'Sub 1.1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledWith(['Sub_1', 'Sub_1_1']);
+    });
+
+    it('should navigate target up one level when source goes from depth 2 to depth 1', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = {
+        navigateToPath: vi.fn().mockReturnValue(1),
+        getLinkedNavigationPath: vi.fn().mockReturnValue(['Sub_1', 'Sub_1_1'])
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1'],
+        depth: 1,
+        breadcrumb: ['Root', 'Sub 1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledWith(['Sub_1']);
+    });
+
+    it('should navigate source when target goes up', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockSourceViewer = {
+        navigateToPath: vi.fn().mockReturnValue(0),
+        getLinkedNavigationPath: vi.fn().mockReturnValue(['Sub_1'])
+      };
+      component['sourceViewerComponent'] = mockSourceViewer as any;
+
+      component.onTargetNavigationChange({
+        path: [],
+        depth: 0,
+        breadcrumb: []
+      });
+
+      expect(mockSourceViewer.navigateToPath).toHaveBeenCalledWith([]);
+    });
+
+    it('should not create ping-pong loop with applyingLinkedNavigation guard', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(true);
+
+      const mockTargetViewer = {
+        navigateToPath: vi.fn().mockReturnValue(1),
+        getLinkedNavigationPath: vi.fn().mockReturnValue([])
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1'],
+        depth: 1,
+        breadcrumb: ['Root', 'Sub 1']
+      });
+
+      component.onTargetNavigationChange({
+        path: ['Sub_1'],
+        depth: 1,
+        breadcrumb: ['Root', 'Sub 1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).toHaveBeenCalledOnce();
+    });
+
+    it('should not sync when linkDiagramsNavigation is unchecked', () => {
+      fixture.detectChanges();
+      component.linkDiagramsNavigation.set(false);
+
+      const mockTargetViewer = {
+        navigateToPath: vi.fn().mockReturnValue(1),
+        getLinkedNavigationPath: vi.fn().mockReturnValue([])
+      };
+      component['targetViewerComponent'] = mockTargetViewer as any;
+
+      component.onSourceNavigationChange({
+        path: ['Sub_1'],
+        depth: 1,
+        breadcrumb: ['Root', 'Sub 1']
+      });
+
+      expect(mockTargetViewer.navigateToPath).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('buildElementMap XML parsing cache', () => {
+    it('should not re-parse XML on 10 consecutive calls with same sourceXml', () => {
+      const xml = `<?xml version="1.0"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL">
+  <bpmn2:process>
+    <bpmn2:receiveTask id="RT1" messageRef="Msg1"/>
+    <bpmn2:userTask id="UT1"/>
+    <bpmn2:boundaryEvent id="BE1" attachedToRef="UT1">
+      <bpmn2:timerEventDefinition/>
+    </bpmn2:boundaryEvent>
+  </bpmn2:process>
+</bpmn2:definitions>`;
+
+      (component as any).cachedSourceXml = null;
+      (component as any).cachedSourceElementMap = null;
+
+      const parseFromStringSpy = vi.spyOn(DOMParser.prototype, 'parseFromString');
+
+      for (let i = 0; i < 10; i++) {
+        (component as any).buildElementMap(xml);
+      }
+
+      expect(parseFromStringSpy).toHaveBeenCalledTimes(1);
+      expect(parseFromStringSpy).toHaveBeenCalledWith(xml, 'text/xml');
+
+      parseFromStringSpy.mockRestore();
+    });
+
+    it('should re-parse XML when sourceXml changes', () => {
+      const xml1 = `<?xml version="1.0"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL">
+  <bpmn2:process><bpmn2:receiveTask id="RT1" messageRef="Msg1"/></bpmn2:process>
+</bpmn2:definitions>`;
+
+      const xml2 = `<?xml version="1.0"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL">
+  <bpmn2:process><bpmn2:receiveTask id="RT2" messageRef="Msg2"/></bpmn2:process>
+</bpmn2:definitions>`;
+
+      const parseFromStringSpy = vi.spyOn(DOMParser.prototype, 'parseFromString');
+
+      (component as any).buildElementMap(xml1);
+      expect(parseFromStringSpy).toHaveBeenCalledTimes(1);
+
+      (component as any).buildElementMap(xml2);
+      expect(parseFromStringSpy).toHaveBeenCalledTimes(2);
+
+      parseFromStringSpy.mockRestore();
+    });
+  });
+
+  describe('applyUpdateEventTriggerFlags preserves user choices across plan regeneration', () => {
+    const xmlWithReceiveTaskMessageRef = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn">
+  <bpmn2:message id="Msg1" name="Message1"/>
+  <bpmn2:process id="test">
+    <bpmn2:receiveTask id="ReceiveTask_1" messageRef="Msg1"/>
+  </bpmn2:process>
+</bpmn2:definitions>`;
+
+    it('respects user unchecked choice instead of applying checkedByDefault', () => {
+      (component as any).sourceXml.set(xmlWithReceiveTaskMessageRef);
+
+      const userChoice = [
+        { sourceActivityIds: ['ReceiveTask_1'], targetActivityIds: ['ReceiveTask_1'], updateEventTrigger: false }
+      ];
+      component.editableInstructions.set(userChoice);
+
+      const enginePlan = [
+        { sourceActivityIds: ['ReceiveTask_1'], targetActivityIds: ['ReceiveTask_1'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(enginePlan);
+
+      expect(result[0].updateEventTrigger).toBe(false);
+
+      expect(component.editableInstructions()[0].updateEventTrigger).toBe(false);
+
+    });
+  });
+
+  describe('User event-trigger choice preservation across plan regeneration', () => {
+    const xmlWithEventActivities = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn">
+  <bpmn2:message id="Msg1" name="Message1"/>
+  <bpmn2:process id="test">
+    <bpmn2:receiveTask id="ReceiveTask_WithRef" messageRef="Msg1"/>
+    <bpmn2:userTask id="UserTask_1"/>
+    <bpmn2:boundaryEvent id="BoundaryConditional_1" attachedToRef="UserTask_1">
+      <bpmn2:conditionalEventDefinition/>
+    </bpmn2:boundaryEvent>
+  </bpmn2:process>
+</bpmn2:definitions>`;
+
+    it('preserves user unchecked choice for event with checkedByDefault=true', () => {
+      (component as any).sourceXml.set(xmlWithEventActivities);
+
+      const existingInstructions = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ];
+      component.editableInstructions.set(existingInstructions);
+
+      const newPlanFromEngine = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlanFromEngine);
+
+      expect(result[0].updateEventTrigger).toBe(false);
+    });
+
+    it('preserves user explicit choice after applying defaults first time', () => {
+      (component as any).sourceXml.set(xmlWithEventActivities);
+
+      component.editableInstructions.set([]);
+
+      const firstPlan = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ];
+      let result = (component as any).applyUpdateEventTriggerFlags(firstPlan);
+      expect(result[0].updateEventTrigger).toBe(true);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ]);
+
+      const secondPlan = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ];
+      result = (component as any).applyUpdateEventTriggerFlags(secondPlan);
+
+      expect(result[0].updateEventTrigger).toBe(false);
+    });
+
+    it('applies forced=true with highest priority over user choice', () => {
+      (component as any).sourceXml.set(xmlWithEventActivities);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['BoundaryConditional_1'], targetActivityIds: ['BoundaryConditional_1'], updateEventTrigger: false }
+      ]);
+
+      const newPlan = [
+        { sourceActivityIds: ['BoundaryConditional_1'], targetActivityIds: ['BoundaryConditional_1'], updateEventTrigger: true }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(true);
+    });
+  });
+
+  describe('Event-trigger flag precedence rules', () => {
+    const xmlWithMultipleEventTypes = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn">
+  <bpmn2:message id="Msg1" name="Message1"/>
+  <bpmn2:process id="test">
+    <bpmn2:receiveTask id="ReceiveTask_WithRef" messageRef="Msg1"/>
+    <bpmn2:receiveTask id="ReceiveTask_NoRef"/>
+    <bpmn2:userTask id="UserTask_1"/>
+    <bpmn2:boundaryEvent id="BoundaryConditional_1" attachedToRef="UserTask_1">
+      <bpmn2:conditionalEventDefinition/>
+    </bpmn2:boundaryEvent>
+    <bpmn2:boundaryEvent id="BoundaryTimer_1" attachedToRef="UserTask_1">
+      <bpmn2:timerEventDefinition/>
+    </bpmn2:boundaryEvent>
+  </bpmn2:process>
+</bpmn2:definitions>`;
+
+    it('preserves user unchecked choice after plan regeneration', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ]);
+
+      const newPlan = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(false);
+    });
+
+    it('preserves user checked choice for event with checkedByDefault=false', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['BoundaryTimer_1'], targetActivityIds: ['BoundaryTimer_1'], updateEventTrigger: true }
+      ]);
+
+      const newPlan = [
+        { sourceActivityIds: ['BoundaryTimer_1'], targetActivityIds: ['BoundaryTimer_1'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(true);
+    });
+
+    it('applies forced flag with highest priority over user choice', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['BoundaryConditional_1'], targetActivityIds: ['BoundaryConditional_1'], updateEventTrigger: false }
+      ]);
+
+      const newPlan = [
+        { sourceActivityIds: ['BoundaryConditional_1'], targetActivityIds: ['BoundaryConditional_1'], updateEventTrigger: true }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(true);
+    });
+
+    it('applies checkedByDefault for new mapping without prior user choice', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([]);
+
+      const newPlan = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(true);
+    });
+
+    it('resets to default when mapping target changes', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ]);
+
+      const newPlan = [
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['UserTask_1'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(true);
+    });
+
+    it('uses engine value when no forced, no default, and no prior choice', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([]);
+
+      const newPlan = [
+        { sourceActivityIds: ['ReceiveTask_NoRef'], targetActivityIds: ['ReceiveTask_NoRef'], updateEventTrigger: true }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(true);
+    });
+
+    it('returns false when no forced, no choice, no default, and engine returns false', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([]);
+
+      const newPlan = [
+        { sourceActivityIds: ['ReceiveTask_NoRef'], targetActivityIds: ['ReceiveTask_NoRef'], updateEventTrigger: false }
+      ];
+
+      const result = (component as any).applyUpdateEventTriggerFlags(newPlan);
+
+      expect(result[0].updateEventTrigger).toBe(false);
+    });
+
+    it('propagates user choice to validate and execute payload', () => {
+      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+
+      component.editableInstructions.set([
+        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
+      ]);
+
+      const planWithUserChoice = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: component.editableInstructions()
+      };
+
+      expect(planWithUserChoice.instructions[0].updateEventTrigger).toBe(false);
+
+    });
+  });
+
+  describe('Integration: checkbox updateEventTrigger propagation from viewer to payload', () => {
+    const messageCatchXml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/Model"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="true">
+    <bpmn:intermediateCatchEvent id="Catch_Message" name="Wait for message">
+      <bpmn:messageEventDefinition messageRef="Message_1" />
+    </bpmn:intermediateCatchEvent>
+  </bpmn:process>
+  <bpmn:message id="Message_1" name="TestMessage" />
+</bpmn:definitions>`;
+
+    it('should propagate checked value from viewer mutation to migrationPlan signal', async () => {
+      // RED TEST: Demonstrates the bug where viewer's direct mutation to editableInstructions
+      // doesn't propagate to migrationPlan, which is what migration-confirm-step uses to build payload
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
+
+      const planV1toV2 = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [{
+          sourceActivityIds: ['Catch_Message'],
+          targetActivityIds: ['Catch_Message'],
+          updateEventTrigger: false
+        }]
+      };
+
+      migrationService.generateMigrationPlan.mockReturnValue(of(planV1toV2));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      // User selects definitions
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      // Wait for plan generation + debounce
+      await new Promise(resolve => setTimeout(resolve, 350));
+      fixture.detectChanges();
+
+      // Initial state from applyUpdateEventTriggerFlags: checkedByDefault=true for message catch
+      const initialValue = component.editableInstructions()[0]?.updateEventTrigger;
+
+      // User clicks checkbox in viewer - simulate the REAL viewer's direct mutation
+      // (This is what bpmn-viewer.ts line 1616 does: instruction.updateEventTrigger = value)
+      const instructions = component.editableInstructions();
+      const instruction = instructions[0];
+      instruction.updateEventTrigger = !initialValue; // Toggle from initial
+
+      // Verify mutation took effect in editableInstructions
+      expect(component.editableInstructions()[0].updateEventTrigger).toBe(!initialValue);
+
+      // Check if editableInstructions and migrationPlan.instructions are the same array
+      const editable = component.editableInstructions();
+      const plan = component.migrationPlan();
+      const sameArray = editable === plan.instructions;
+
+      // After fix: they should now be the SAME array so mutations propagate
+      expect(sameArray).toBe(true);
+
+      // And because they're the same, migrationPlan has the mutated value
+      expect(plan.instructions[0].updateEventTrigger).toBe(!initialValue);
+    });
+
+    it('propagates checkbox change via Output handler to validation and execution payloads', fakeAsync(() => {
+      // This test verifies that checkbox change propagates synchronously to state and triggers debounced validation
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
+
+      const planV1toV2 = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [{
+          sourceActivityIds: ['Catch_Message'],
+          targetActivityIds: ['Catch_Message'],
+          updateEventTrigger: false
+        }]
+      };
+
+      migrationService.generateMigrationPlan.mockReturnValue(of(planV1toV2));
+      let validateCallCount = 0;
+      migrationService.validateMigrationPlan = vi.fn().mockImplementation((plan: any) => {
+        validateCallCount++;
+        return of({ instructionReports: [] });
+      });
+      migrationService.executeMigration = vi.fn().mockReturnValue(of({ migratedCount: 1 }));
+
+      fixture.detectChanges();
+      tick();
+
+      // Setup mapping
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+      tick();
+
+      // Wait for plan generation + initial validation
+      tick(350);
+      fixture.detectChanges();
+
+      const initialValidateCount = validateCallCount;
+
+      // User checks the checkbox - simulate Output emission
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message', value: true });
+
+      // State should be updated SYNCHRONOUSLY (before debounce)
+      expect(component.editableInstructions()[0].updateEventTrigger).toBe(true);
+      expect(component.migrationPlan()?.instructions[0].updateEventTrigger).toBe(true);
+
+      // Validation hasn't been called yet (debounced)
+      expect(validateCallCount).toBe(initialValidateCount);
+
+      // Wait for debounce (250ms)
+      tick(250);
+      fixture.detectChanges();
+
+      // Now validation was called with updated value
+      expect(validateCallCount).toBeGreaterThan(initialValidateCount);
+      const lastValidateCall = migrationService.validateMigrationPlan.mock.calls[validateCallCount - 1][0];
+      expect(lastValidateCall.instructions[0].updateEventTrigger).toBe(true);
+
+      // Now verify execution payload
+      // Skip through steps to execution
+      component.onGoToSetVariables();
+      component.onVariablesNext();
+      component.onSelectInstancesNext({
+        mode: 'instance',
+        processInstanceIds: ['inst1'],
+        filterCriteria: null,
+        vnIgnoreCase: false,
+        vvIgnoreCase: false
+      });
+
+      component.onConfirmNext({
+        payload: {
+          migrationPlan: {
+            sourceProcessDefinitionId: 'pd1:1',
+            targetProcessDefinitionId: 'pd1:2',
+            instructions: component.migrationPlan()!.instructions,
+            variables: {}
+          },
+          processInstanceIds: ['inst1'],
+          skipCustomListeners: false,
+          skipIoMappings: false
+        },
+        mode: 'sync',
+        totalCount: 1
+      });
+
+      fixture.detectChanges();
+      tick();
+
+      expect(migrationService.executeMigration).toHaveBeenCalled();
+      const executionPayload = migrationService.executeMigration.mock.calls[0][0];
+      expect(executionPayload.migrationPlan.instructions[0].updateEventTrigger).toBe(true);
+    }));
+
+    it('ensures immutability: original instruction object is not modified', fakeAsync(() => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
+
+      const originalInstruction = {
+        sourceActivityIds: ['Catch_Message'],
+        targetActivityIds: ['Catch_Message'],
+        updateEventTrigger: false
+      };
+
+      const planV1toV2 = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [originalInstruction]
+      };
+
+      migrationService.generateMigrationPlan.mockReturnValue(of(planV1toV2));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      tick();
+
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+      tick();
+
+      tick(350);
+      fixture.detectChanges();
+
+      const instructionBeforeChange = component.editableInstructions()[0];
+      const valueBeforeChange = instructionBeforeChange.updateEventTrigger;
+
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message', value: false });
+
+      expect(instructionBeforeChange.updateEventTrigger).toBe(valueBeforeChange);
+      expect(component.editableInstructions()[0]).not.toBe(instructionBeforeChange);
+      expect(component.editableInstructions()[0].updateEventTrigger).toBe(false);
+    }));
+  });
+
+  describe('MigrationPlan synchronization with editableInstructions', () => {
+    it('synchronizes migrationPlan when updateEventTrigger changes', async () => {
+      const plan = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['Activity1'], targetActivityIds: ['Activity1'], updateEventTrigger: false }
+        ]
+      };
+
+      component.editableInstructions.set(plan.instructions);
+      component.migrationPlan.set(plan);
+
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Activity1', value: true });
+
+      expect(component.editableInstructions()[0].updateEventTrigger).toBe(true);
+      expect(component.migrationPlan()?.instructions[0].updateEventTrigger).toBe(true);
+    });
+  });
+
+  describe('Debounce behavior: state synchronous, validation debounced', () => {
+    const messageCatchXml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/Model"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="true">
+    <bpmn:intermediateCatchEvent id="Catch_Message1" name="Wait for message 1">
+      <bpmn:messageEventDefinition messageRef="Message_1" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="Catch_Message2" name="Wait for message 2">
+      <bpmn:messageEventDefinition messageRef="Message_2" />
+    </bpmn:intermediateCatchEvent>
+  </bpmn:process>
+  <bpmn:message id="Message_1" name="TestMessage1" />
+  <bpmn:message id="Message_2" name="TestMessage2" />
+</bpmn:definitions>`;
+
+    it('preserves both changes when two checkboxes are toggled within 250ms', fakeAsync(() => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
+
+      const planV1toV2 = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['Catch_Message1'], targetActivityIds: ['Catch_Message1'], updateEventTrigger: false },
+          { sourceActivityIds: ['Catch_Message2'], targetActivityIds: ['Catch_Message2'], updateEventTrigger: false }
+        ]
+      };
+
+      migrationService.generateMigrationPlan.mockReturnValue(of(planV1toV2));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+
+      fixture.detectChanges();
+      tick();
+
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+      tick(350);
+
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
+
+      tick(100);
+
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message2', value: true });
+
+      expect(component.editableInstructions()[0].updateEventTrigger).toBe(true);
+      expect(component.editableInstructions()[1].updateEventTrigger).toBe(true);
+      expect(component.migrationPlan()?.instructions[0].updateEventTrigger).toBe(true);
+      expect(component.migrationPlan()?.instructions[1].updateEventTrigger).toBe(true);
+    }));
+
+    it('includes change in execution payload when clicking next step immediately after toggle', fakeAsync(() => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
+
+      const planV1toV2 = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['Catch_Message1'], targetActivityIds: ['Catch_Message1'], updateEventTrigger: false }
+        ]
+      };
+
+      migrationService.generateMigrationPlan.mockReturnValue(of(planV1toV2));
+      migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
+      migrationService.executeMigration = vi.fn().mockReturnValue(of({ migratedCount: 1 }));
+
+      fixture.detectChanges();
+      tick();
+
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+      tick(350);
+
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
+
+      component.onGoToSetVariables();
+      component.onVariablesNext();
+      component.onSelectInstancesNext({
+        mode: 'instance',
+        processInstanceIds: ['inst1'],
+        filterCriteria: null,
+        vnIgnoreCase: false,
+        vvIgnoreCase: false
+      });
+
+      component.onConfirmNext({
+        payload: {
+          migrationPlan: {
+            sourceProcessDefinitionId: 'pd1:1',
+            targetProcessDefinitionId: 'pd1:2',
+            instructions: component.migrationPlan()!.instructions,
+            variables: {}
+          },
+          processInstanceIds: ['inst1'],
+          skipCustomListeners: false,
+          skipIoMappings: false
+        },
+        mode: 'sync',
+        totalCount: 1
+      });
+
+      tick();
+
+      expect(migrationService.executeMigration).toHaveBeenCalled();
+      const executionPayload = migrationService.executeMigration.mock.calls[0][0];
+      expect(executionPayload.migrationPlan.instructions[0].updateEventTrigger).toBe(true);
+    }));
+
+    it('triggers validation only once after multiple rapid changes', fakeAsync(() => {
+      processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
+
+      const planV1toV2 = {
+        sourceProcessDefinitionId: 'pd1:1',
+        targetProcessDefinitionId: 'pd1:2',
+        instructions: [
+          { sourceActivityIds: ['Catch_Message1'], targetActivityIds: ['Catch_Message1'], updateEventTrigger: false }
+        ]
+      };
+
+      migrationService.generateMigrationPlan.mockReturnValue(of(planV1toV2));
+      let validateCallCount = 0;
+      migrationService.validateMigrationPlan = vi.fn().mockImplementation(() => {
+        validateCallCount++;
+        return of({ instructionReports: [] });
+      });
+
+      fixture.detectChanges();
+      tick();
+
+      component.onSourceKeyChange('OrderProcess');
+      component.onSourceVersionChange(1);
+      component.onTargetKeyChange('OrderProcess');
+      component.onTargetVersionChange(2);
+      fixture.detectChanges();
+      tick(350);
+
+      const countBeforeChanges = validateCallCount;
+
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
+      tick(50);
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: false });
+      tick(50);
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
+      tick(50);
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: false });
+      tick(50);
+      component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
+
+      expect(validateCallCount).toBe(countBeforeChanges);
+
+      tick(250);
+      expect(validateCallCount).toBe(countBeforeChanges + 1);
+    }));
   });
 });

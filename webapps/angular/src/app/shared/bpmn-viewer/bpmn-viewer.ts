@@ -21,6 +21,7 @@ import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { faArrowUp } from '@fortawesome/free-solid-svg-icons';
 import { parseInstructionReports } from '../../services/migration-validation.utils';
 import { TranslatePipe } from '../../i18n/translate.pipe';
+import { getEventTriggerState } from '../event-trigger-rules';
 
 export const EXPAND_DIAGRAM_STATE_KEY = 'expandDiagram' as const;
 
@@ -31,7 +32,6 @@ export interface ParentBreadcrumb {
   currentLabel: string;
 }
 
-// @ts-ignore - bpmn-js doesn't have types
 import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer';
 
 export interface ActivityBadge {
@@ -88,7 +88,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   @Input() callActivityIdsWithInstances: Set<string> = new Set();
   @Input() parentBreadcrumb: ParentBreadcrumb | null = null;
 
-  // Migration mapping mode
   @Input() enableMappingButtons = false;
   @Input() mappedActivityIds: Set<string> = new Set();
   @Input() mappingMode = false;
@@ -96,6 +95,8 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   @Input() migrationReport: any = null;
   @Input() editableInstructions: any[] = [];
   @Input() isSourceViewer = false;
+  @Input() targetElementNames: Map<string, string> = new Map();
+  @Input() targetMultiInstanceDependencies: Map<string, { parentActivityId: string; parentSourceActivityId: string; parentHasError: boolean; parentName: string }> = new Map();
   @Input() hoveredMappingSourceId: string | null = null;
   @Input() hoveredRemoveButtonActivityIds: Set<string> = new Set();
 
@@ -107,7 +108,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   @Output() elementHover = new EventEmitter<BpmnElementHoverEvent | BpmnElement | null>();
   @Output() viewerReady = new EventEmitter<void>();
 
-  // Migration mapping events
   @Output() createMapping = new EventEmitter<string>();
   @Output() deleteMapping = new EventEmitter<string>();
   @Output() selectMappedActivity = new EventEmitter<string>();
@@ -117,6 +117,8 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   @Output() expandToggle = new EventEmitter<void>();
   @Output() focusClick = new EventEmitter<void>();
   @Output() callActivityClick = new EventEmitter<CallActivityClickEvent>();
+  @Output() navigationChange = new EventEmitter<{ path: string[]; depth: number; breadcrumb: string[] }>();
+  @Output() updateEventTriggerChange = new EventEmitter<{ sourceActivityId: string; value: boolean }>();
 
   private viewer: any = null;
   private overlays: any = null;
@@ -132,20 +134,23 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   private correlateOverlayData: Map<string, { btn: HTMLButtonElement; elementId: string; anchorId: string; hideTimer: ReturnType<typeof setTimeout> | null }> = new Map();
   private correlateHoverListeners: Array<() => void> = [];
 
-  // Migration mapping overlays
   private mappingOverlayIds: string[] = [];
   private targetHighlightOverlayIds: string[] = [];
-  // PERMANENT OVERLAYS FIX: Maps as class properties to prevent race conditions
+
+  private cachedXml: string | null = null;
+  private cachedDocument: Document | null = null;
+
   private buttonContainers: Map<string, HTMLElement> = new Map();
   private hideTimeouts: Map<string, ReturnType<typeof setTimeout>> = new Map();
-  // Remove button overlays (for mapped activities)
+
   private removeButtonOverlayIds: string[] = [];
   private removeButtonContainers: Map<string, HTMLElement> = new Map();
   private removeButtonHideTimeouts: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private removeButtonHovered: Map<string, boolean> = new Map();
-  // Migration badge popover
+
   private activePopover: HTMLElement | null = null;
   private popoverCleanup: (() => void) | null = null;
+  private popoverViewboxListener: (() => void) | null = null;
   private currentXml: string | null = null;
   private needsZoomFit = false;
   private resizeTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -154,6 +159,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   private activeSelectionMarker: string | null = null;
   private subprocessStack: { id: string; name: string; element: any }[] = [];
   private currentRootElement: any = null;
+  private initialRootElement: any = null;
 
   faArrowUp = faArrowUp;
   loading = true;
@@ -243,6 +249,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     if (this.resizeTimeout) {
       clearTimeout(this.resizeTimeout);
     }
+    this.closeMappingPopover();
     this.destroyViewer();
   }
 
@@ -261,6 +268,9 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     const eventBus = this.viewer.get('eventBus');
 
     eventBus.on('import.done', () => {
+      const canvas = this.viewer!.get('canvas');
+      this.initialRootElement = canvas.getRootElement();
+
       this.updateHighlights();
       this.updateRunningMarkers();
       this.updateBadges();
@@ -302,19 +312,14 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
           name: element.businessObject?.name
         };
 
-        // Check if this viewer is used in migration wizard context (isSourceViewer explicitly set in template)
-        // Migration wizard sets [isSourceViewer]="true" for source, doesn't set it (default false) for target
-        // Process-detail doesn't set it at all, so we check if we're in a migration context
         const inMigrationContext = this.enableMappingButtons;
 
         if (inMigrationContext) {
-          // New format for migration wizard: {side, element}
           this.elementHover.emit({
             side: this.isSourceViewer ? 'source' : 'target',
             element: bpmnElement
           });
         } else {
-          // Old format for process-detail: BpmnElement directly
           this.elementHover.emit(bpmnElement);
         }
       }
@@ -324,13 +329,11 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       const inMigrationContext = this.enableMappingButtons;
 
       if (inMigrationContext) {
-        // New format: {side, element: null}
         this.elementHover.emit({
           side: this.isSourceViewer ? 'source' : 'target',
           element: null
         });
       } else {
-        // Old format: null directly
         this.elementHover.emit(null);
       }
     });
@@ -388,7 +391,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       return;
     }
 
-    // Skip if same XML already loaded
     if (this.xml === this.currentXml) {
       return;
     }
@@ -397,6 +399,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     this.errorMessage = null;
     this.subprocessStack = [];
     this.currentRootElement = null;
+    this.initialRootElement = null;
     this.subprocessBreadcrumb = [];
     this.windowStart = 0;
     this.activeRunningMarkers.clear();
@@ -407,14 +410,12 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     try {
       const result = await this.viewer.importXML(this.xml);
 
-      // Store current XML to avoid re-import
       this.currentXml = this.xml;
 
       if (result.warnings && result.warnings.length > 0) {
         console.warn('BPMN import warnings:', result.warnings);
       }
 
-      // Fit diagram to viewport
       this.needsZoomFit = true;
       this.scheduleFitToViewport();
 
@@ -422,7 +423,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       this.cdr.detectChanges();
       this.viewerReady.emit();
 
-      // Visual updates are now triggered by import.done event
     } catch (err: any) {
       this.loading = false;
       this.currentXml = null;
@@ -502,7 +502,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         try {
           this.overlays?.remove(id);
         } catch (e) {
-          // Overlay might already be removed
         }
       });
     });
@@ -556,19 +555,16 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   private updateBadges(): void {
     if (!this.viewer || !this.overlays) return;
 
-    // Clear existing badges only (not Call Activity overlays)
     this.clearBadgeOverlays();
 
     const elementRegistry = this.viewer.get('elementRegistry');
 
-    // Create badges for each activity
     this.activityBadges.forEach(badge => {
       const element = elementRegistry.get(badge.activityId);
       if (!element) return;
 
       const overlayIds: string[] = [];
 
-      // Instance count badge (blue)
       if (badge.instances && badge.instances > 0) {
         const instanceHtml = document.createElement('div');
         instanceHtml.className = 'bpmn-badge bpmn-badge-instances';
@@ -586,7 +582,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         }
       }
 
-      // Incident count badge (red)
       if (badge.incidents && badge.incidents > 0) {
         const incidentHtml = document.createElement('div');
         incidentHtml.className = 'bpmn-badge bpmn-badge-incidents';
@@ -604,7 +599,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         }
       }
 
-      // Migration status badge (top-right) - clickable for valid/invalid
       if (badge.migrationStatus) {
         const statusHtml = document.createElement('button');
         statusHtml.type = 'button';
@@ -689,11 +683,8 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       const hasInstances = this.callActivityIdsWithInstances.has(element.id);
       const calledElement: string | null = element.businessObject?.calledElement ?? null;
 
-      // Rule 1: no calledElement and no instances → no icon
       if (!calledElement && !hasInstances) return;
 
-      // Rule 2: EL expression with no instances → gray, non-clickable
-      // When instances exist, the icon is always clickable (navigation uses the instance ID, not calledElement)
       const isExpression = !hasInstances && calledElement !== null &&
         (calledElement.includes('${') || calledElement.includes('#{'));
 
@@ -706,7 +697,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         btn.title = 'Navigation unavailable: calledElement is a dynamic expression';
         btn.disabled = true;
       } else {
-        // Rule 3: static reference or has instances → blue, clickable
         btn.className = 'bjs-drilldown bpmn-call-activity-overlay';
         btn.title = hasInstances ? 'Show Called Process Instances' : 'Go to Called Process Definition';
         btn.addEventListener('click', (e: Event) => {
@@ -750,18 +740,15 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     }
   }
   private updateMappingButtons(): void {
-    // Clear existing mapping overlays
     this.mappingOverlayIds.forEach(id => {
       try { this.overlays?.remove(id); } catch (_) {}
     });
     this.mappingOverlayIds = [];
 
-    // Clear existing class-level Maps and timeouts
     this.hideTimeouts.forEach(timeout => clearTimeout(timeout));
     this.hideTimeouts.clear();
     this.buttonContainers.clear();
 
-    // Remove old event bus listeners
     if (this.hoverListener) {
       const eventBus = this.viewer?.get('eventBus');
       eventBus?.off('element.hover', this.hoverListener);
@@ -772,19 +759,19 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
 
     if (!this.viewer || !this.overlays || !this.enableMappingButtons) return;
 
-    // SOURCE ONLY rule: mapping creation button (→) appears ONLY on source viewer
     if (!this.isSourceViewer) return;
 
     const elementRegistry = this.viewer.get('elementRegistry');
     const eventBus = this.viewer.get('eventBus');
     const allElements = elementRegistry.getAll();
 
-    // Add mapping button overlays to mappable flow nodes (excluding Start/End Events)
     allElements.forEach((element: any) => {
       if (!element.businessObject || element.type === 'label') return;
 
-      // Exclude Start/End Events, SequenceFlow, Process, Participant/Pool, labels, and annotations
-      if (element.type === 'bpmn:StartEvent' ||
+      if (!element.parent) return;
+
+      const isExcludedStartEvent = element.type === 'bpmn:StartEvent' && !this.isEventSubprocessStartEvent(element);
+      if (isExcludedStartEvent ||
           element.type === 'bpmn:EndEvent' ||
           element.type === 'bpmn:SequenceFlow' ||
           element.type === 'bpmn:Process' ||
@@ -804,22 +791,22 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         element.type.includes('CallActivity')
       );
 
-      if (!isFlowNode) return;
+      const isEventSubprocessStart = this.isEventSubprocessStartEvent(element);
+
+      if (!isFlowNode && !isEventSubprocessStart) return;
 
       const isMapped = this.mappedActivityIds.has(element.id);
 
-      // Create button (only for unmapped activities - mapped will use badge click)
-      if (isMapped) return; // Mapped activities use the green badge for control
+      if (isMapped) return;
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'bpmn-mapping-button bpmn-mapping-create';
 
-      // SVG arrow-right icon from FontAwesome
       const arrowIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 448 512"><path fill="currentColor" d="M438.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-160-160c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L338.8 224 32 224c-17.7 0-32 14.3-32 32s14.3 32 32 32l306.7 0L233.4 393.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l160-160z"/></svg>';
       btn.innerHTML = arrowIcon;
       btn.setAttribute('aria-label', 'Map to target');
-      btn.title = ''; // Will be set via i18n
+      btn.title = '';
       btn.style.cssText = 'width: 24px; height: 24px; background: white; color: #3b82f6; border: 1.5px solid #3b82f6; border-radius: 50%; cursor: pointer; pointer-events: auto; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,0.1); transition: all 0.12s ease; padding: 0;';
 
       btn.addEventListener('click', (e) => {
@@ -829,7 +816,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         });
       });
 
-      // Hover effect: blue background, white icon, slight scale
       btn.addEventListener('mouseenter', () => {
         btn.style.background = '#3b82f6';
         btn.style.color = 'white';
@@ -842,7 +828,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         btn.style.transform = 'scale(1)';
       });
 
-      // Prevent button from hiding when mouse enters it
       btn.addEventListener('mouseenter', () => {
         const timeout = this.hideTimeouts.get(element.id);
         if (timeout) {
@@ -851,7 +836,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         }
       });
 
-      // Hide with delay when mouse leaves button
       btn.addEventListener('mouseleave', () => {
         const timeout = setTimeout(() => {
           container.classList.remove('bpmn-mapping-visible');
@@ -860,7 +844,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         this.hideTimeouts.set(element.id, timeout);
       });
 
-      // Container with pointer-events none and hidden class
       const container = document.createElement('div');
       container.style.cssText = 'pointer-events: none;';
       container.className = 'bpmn-mapping-container';
@@ -916,13 +899,11 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   private hoverListener: ((event: any) => void) | null = null;
   private outListener: ((event: any) => void) | null = null;
   private updateRemoveButtons(): void {
-    // Clear existing remove button overlays
     this.removeButtonOverlayIds.forEach(id => {
       try { this.overlays?.remove(id); } catch (_) {}
     });
     this.removeButtonOverlayIds = [];
 
-    // Clear existing class-level Maps and timeouts
     this.removeButtonHideTimeouts.forEach(timeout => clearTimeout(timeout));
     this.removeButtonHideTimeouts.clear();
     this.removeButtonContainers.clear();
@@ -933,8 +914,6 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     const eventBus = this.viewer.get('eventBus');
     const allElements = elementRegistry.getAll();
 
-    // Build mapping from activityId to sourceActivityId for quick lookup
-    // (to find which sourceActivityId to emit when clicking on a target button)
     const activityToSourceMap = new Map<string, string>();
     if (this.editableInstructions) {
       this.editableInstructions.forEach((instr: any) => {
@@ -947,12 +926,13 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       });
     }
 
-    // Add remove button overlays to mapped flow nodes (both source and target)
     allElements.forEach((element: any) => {
       if (!element.businessObject || element.type === 'label') return;
 
-      // Exclude Start/End Events, SequenceFlow, Process, Participant/Pool, labels, and annotations
-      if (element.type === 'bpmn:StartEvent' ||
+      if (!element.parent) return;
+
+      const isExcludedStartEvent = element.type === 'bpmn:StartEvent' && !this.isEventSubprocessStartEvent(element);
+      if (isExcludedStartEvent ||
           element.type === 'bpmn:EndEvent' ||
           element.type === 'bpmn:SequenceFlow' ||
           element.type === 'bpmn:Process' ||
@@ -972,7 +952,9 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         element.type.includes('CallActivity')
       );
 
-      if (!isFlowNode) return;
+      const isEventSubprocessStart = this.isEventSubprocessStartEvent(element);
+
+      if (!isFlowNode && !isEventSubprocessStart) return;
 
       const isMapped = this.mappedActivityIds.has(element.id);
 
@@ -1118,7 +1100,11 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     allElements.forEach((element: any) => {
       if (!element.businessObject || element.type === 'label') return;
 
-      if (element.type === 'bpmn:StartEvent' ||
+      // Exclude root elements (planes) - they have no parent and represent diagram roots
+      if (!element.parent) return;
+
+      const isExcludedStartEvent = element.type === 'bpmn:StartEvent' && !this.isEventSubprocessStartEvent(element);
+      if (isExcludedStartEvent ||
           element.type === 'bpmn:EndEvent' ||
           element.type === 'bpmn:SequenceFlow' ||
           element.type === 'bpmn:Process' ||
@@ -1138,7 +1124,9 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         element.type.includes('CallActivity')
       );
 
-      if (!isFlowNode) return;
+      const isEventSubprocessStart = this.isEventSubprocessStartEvent(element);
+
+      if (!isFlowNode && !isEventSubprocessStart) return;
 
       try {
         canvas.addMarker(element.id, 'target-highlight');
@@ -1171,28 +1159,86 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     }
   }
 
-  /**
-   * Determines if a valid mapping popup should be displayed.
-   * Valid popups only show for events in the source viewer (they contain the "Update event trigger" checkbox).
-   * Invalid popups always show (they contain error messages and remove button).
-   */
+
   private shouldShowValidPopover(activityId: string): boolean {
     const element = this.getElement(activityId);
-    return element !== null && this.isEventType(element.type) && this.isSourceViewer;
+    if (element !== null && this.isEventType(element.type) && this.isSourceViewer) {
+      if (element.type === 'bpmn:EventBasedGateway') {
+        return false;
+      }
+      return true;
+    }
+
+    if (element !== null && element.type === 'bpmn:UserTask' && this.isSourceViewer
+        && getEventTriggerState(this.getBpmnDomElement(activityId)).available) {
+      return true;
+    }
+
+    let targetActivityId = activityId;
+    const instruction = this.editableInstructions?.find(instr =>
+      instr.sourceActivityIds[0] === activityId || instr.targetActivityIds[0] === activityId
+    );
+    if (instruction) {
+      targetActivityId = instruction.targetActivityIds[0];
+    }
+
+    const dependency = this.targetMultiInstanceDependencies.get(targetActivityId);
+    return !!(dependency && dependency.parentHasError);
   }
 
   private showMappingPopover(activityId: string, status: 'valid' | 'invalid' | 'unmapped', anchor: HTMLElement, badge: ActivityBadge): void {
     if (status === 'unmapped') return;
-    // Close any existing popover
     this.closeMappingPopover();
 
     const popover = document.createElement('div');
     popover.className = 'bpmn-mapping-popover';
 
-    const title = document.createElement('div');
-    title.className = 'bpmn-mapping-popover__title';
-    title.textContent = status === 'valid' ? 'Mapping' : 'Mapping Error';
-    popover.appendChild(title);
+    let targetActivityId = activityId;
+    const instruction = this.editableInstructions?.find(instr =>
+      instr.sourceActivityIds[0] === activityId || instr.targetActivityIds[0] === activityId
+    );
+    if (instruction) {
+      targetActivityId = instruction.targetActivityIds[0];
+    }
+
+    const dependency = this.targetMultiInstanceDependencies.get(targetActivityId);
+    const isVariantC = status === 'valid' && dependency && dependency.parentHasError;
+
+    if (isVariantC) {
+      popover.className = 'bpmn-mapping-popover bpmn-mapping-popover--variant-c';
+    }
+
+    const titleContainer = document.createElement('div');
+    titleContainer.className = 'bpmn-mapping-popover__title';
+
+    const titleText = document.createElement('span');
+    titleText.textContent = status === 'valid' ? 'Mapping' : 'Mapping Error';
+    titleContainer.appendChild(titleText);
+
+    if (isVariantC) {
+      const badge = document.createElement('span');
+      badge.className = 'bpmn-mapping-popover__title-badge bpmn-mapping-popover__title-badge--warning';
+      badge.textContent = '⚠ Parent in error';
+      titleContainer.appendChild(badge);
+    }
+
+    popover.appendChild(titleContainer);
+
+    if (isVariantC && dependency) {
+      const linkedLine = document.createElement('div');
+      linkedLine.className = 'bpmn-mapping-popover__linked-parent';
+
+      const parentSourceName = this.getActivityName(dependency.parentSourceActivityId);
+      const parentTargetName = dependency.parentName;
+
+      linkedLine.textContent = `Linked to ${parentSourceName} → ${parentTargetName}`;
+
+      const detailText = `This mapping may depend on the mapping '${parentSourceName}' → '${parentTargetName}', which currently has an error. The plan stays invalid until that mapping is fixed.`;
+      linkedLine.title = detailText;
+      linkedLine.setAttribute('aria-label', detailText);
+
+      popover.appendChild(linkedLine);
+    }
 
     if (status === 'invalid') {
       const errorList = document.createElement('div');
@@ -1202,9 +1248,20 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
 
       if (failures && failures.length > 0) {
         failures.forEach(failure => {
+          const formatted = this.formatValidationMessage(failure);
+
           const errorItem = document.createElement('div');
           errorItem.className = 'bpmn-mapping-popover__error-item';
-          errorItem.textContent = failure;
+          errorItem.textContent = formatted.primary;
+
+          if (formatted.primary !== formatted.raw) {
+            errorItem.title = formatted.raw;
+            const rawMessage = document.createElement('div');
+            rawMessage.className = 'bpmn-mapping-popover__error-raw';
+            rawMessage.textContent = formatted.raw;
+            errorItem.appendChild(rawMessage);
+          }
+
           errorList.appendChild(errorItem);
         });
       } else {
@@ -1217,34 +1274,55 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       popover.appendChild(errorList);
     }
 
-    if (status === 'valid') {
-      const element = this.getElement(activityId);
-      if (element && this.isEventType(element.type) && this.isSourceViewer) {
-        const checkboxContainer = document.createElement('label');
-        checkboxContainer.className = 'bpmn-mapping-popover__checkbox';
+    if (status === 'valid' && this.isSourceViewer && !isVariantC) {
+      const bpmnDomElement = this.getBpmnDomElement(activityId);
 
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = this.getUpdateEventTriggerForActivity(activityId);
+      if (bpmnDomElement) {
+        const state = getEventTriggerState(bpmnDomElement);
 
-        checkbox.addEventListener('change', () => {
-          this.ngZone.run(() => {
-            this.updateEventTrigger(activityId, checkbox.checked);
+        if (state.available) {
+          const checkboxContainer = document.createElement('label');
+          checkboxContainer.className = 'bpmn-mapping-popover__checkbox';
+
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = this.getUpdateEventTriggerForActivity(activityId);
+
+          if (state.forced) {
+            checkbox.disabled = true;
+            checkbox.checked = true;
+          }
+
+          checkbox.addEventListener('change', () => {
+            this.ngZone.run(() => {
+              this.updateEventTrigger(activityId, checkbox.checked);
+            });
           });
-        });
 
-        const label = document.createElement('span');
-        label.textContent = 'Update event trigger';
+          const label = document.createElement('span');
+          label.textContent = 'Update event trigger';
 
-        checkboxContainer.appendChild(checkbox);
-        checkboxContainer.appendChild(label);
-        popover.appendChild(checkboxContainer);
+          checkboxContainer.appendChild(checkbox);
+          checkboxContainer.appendChild(label);
+          popover.appendChild(checkboxContainer);
+        } else if (state.unavailableReason) {
+          const note = document.createElement('div');
+          note.className = 'bpmn-mapping-popover__note';
+
+          let noteText = '';
+          if (state.unavailableReason === 'noMessageRef') {
+            noteText = 'Update event trigger is not available: this receive task has no message reference.';
+          } else if (state.unavailableReason === 'noPersistentTrigger') {
+            noteText = 'Update event trigger is not available: this event does not have a persistent trigger to update.';
+          }
+
+          note.textContent = noteText;
+          popover.appendChild(note);
+        }
       }
     }
 
-    // Only add "Remove mapping" button for invalid mappings
-    // Valid mappings can be removed via the hover cross button
-    if (status !== 'valid') {
+    if (status !== 'valid' || isVariantC) {
       const instructions = this.editableInstructions || [];
       let sourceActivityIdToDelete: string | null = null;
 
@@ -1274,20 +1352,58 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       popover.appendChild(removeBtn);
     }
 
-    const anchorRect = anchor.getBoundingClientRect();
-    const containerRect = this.canvasRef.nativeElement.getBoundingClientRect();
-
-    popover.style.position = 'absolute';
-    popover.style.top = `${anchorRect.bottom - containerRect.top + 8}px`;
-    popover.style.left = `${anchorRect.left - containerRect.left}px`;
-    popover.style.zIndex = '1000';
-
     const arrow = document.createElement('div');
     arrow.className = 'bpmn-mapping-popover__arrow';
     popover.appendChild(arrow);
 
-    this.canvasRef.nativeElement.appendChild(popover);
+    popover.style.position = 'fixed';
+    popover.style.zIndex = '10000';
+    document.body.appendChild(popover);
     this.activePopover = popover;
+
+    const anchorRect = anchor.getBoundingClientRect();
+
+    let top = anchorRect.bottom + 8;
+    let left = anchorRect.left;
+    let arrowLeft = 12;
+    let isFlippedVertically = false;
+
+    const popoverRect = popover.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+
+    if (left + popoverRect.width > viewportWidth - 10) {
+      left = anchorRect.right - popoverRect.width;
+      arrowLeft = popoverRect.width - anchorRect.width / 2 - 6;
+    }
+
+    if (top + popoverRect.height > viewportHeight - 10) {
+      top = anchorRect.top - popoverRect.height - 8;
+      isFlippedVertically = true;
+    }
+
+    if (left < 10) {
+      left = 10;
+      arrowLeft = anchorRect.left - 10 + anchorRect.width / 2 - 6;
+    }
+
+    if (top < 10) {
+      top = 10;
+    }
+
+    popover.style.top = `${top}px`;
+    popover.style.left = `${left}px`;
+
+    arrow.style.left = `${Math.max(6, Math.min(arrowLeft, popoverRect.width - 18))}px`;
+    if (isFlippedVertically) {
+      arrow.style.top = 'auto';
+      arrow.style.bottom = '-6px';
+      arrow.style.transform = 'rotate(225deg)';
+    } else {
+      arrow.style.top = '-6px';
+      arrow.style.bottom = 'auto';
+      arrow.style.transform = 'rotate(45deg)';
+    }
 
     const closeOnEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1301,8 +1417,20 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       }
     };
 
+    const closeOnViewboxChange = () => {
+      this.ngZone.run(() => this.closeMappingPopover());
+    };
+
     document.addEventListener('keydown', closeOnEsc);
     document.addEventListener('click', closeOnClickOutside);
+
+    if (this.viewer) {
+      const eventBus = this.viewer.get('eventBus');
+      eventBus.on('canvas.viewbox.changed', closeOnViewboxChange);
+      this.popoverViewboxListener = () => {
+        eventBus.off('canvas.viewbox.changed', closeOnViewboxChange);
+      };
+    }
 
     this.popoverCleanup = () => {
       document.removeEventListener('keydown', closeOnEsc);
@@ -1319,6 +1447,101 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       this.popoverCleanup();
       this.popoverCleanup = null;
     }
+    if (this.popoverViewboxListener) {
+      this.popoverViewboxListener();
+      this.popoverViewboxListener = null;
+    }
+  }
+
+  private formatValidationMessage(rawMessage: string): { primary: string; raw: string } {
+    const incompatibleTypesPattern = /^Activities have incompatible types \((.+?) is not compatible with (.+?)\)$/;
+    const incompatibleMatch = rawMessage.match(incompatibleTypesPattern);
+
+    if (incompatibleMatch) {
+      const sourceBehavior = incompatibleMatch[1];
+      const targetBehavior = incompatibleMatch[2];
+
+      const isParallelToSequential =
+        sourceBehavior === 'ParallelMultiInstanceActivityBehavior' &&
+        targetBehavior === 'SequentialMultiInstanceActivityBehavior';
+      const isSequentialToParallel =
+        sourceBehavior === 'SequentialMultiInstanceActivityBehavior' &&
+        targetBehavior === 'ParallelMultiInstanceActivityBehavior';
+
+      if (isParallelToSequential) {
+        return {
+          primary: 'Incompatible activity types: parallel multi-instance cannot be mapped to sequential multi-instance',
+          raw: rawMessage
+        };
+      } else if (isSequentialToParallel) {
+        return {
+          primary: 'Incompatible activity types: sequential multi-instance cannot be mapped to parallel multi-instance',
+          raw: rawMessage
+        };
+      } else {
+        return {
+          primary: rawMessage,
+          raw: rawMessage
+        };
+      }
+    }
+
+    const descendantPattern = /^Target activity\s+['"](.+?)['"]\s+is a descendant of multi-instance body\s+['"](.+?)['"]\s+that is not mapped from the source process definition\.?$/;
+    const descendantMatch = rawMessage.match(descendantPattern);
+
+    if (descendantMatch) {
+      const targetActivityId = descendantMatch[1];
+      const bodyId = descendantMatch[2];
+
+      const parentId = bodyId.replace(/#multiInstanceBody$/, '');
+
+      const targetName = this.getActivityName(targetActivityId);
+      const parentName = this.getActivityName(parentId);
+
+      if (parentId === targetActivityId) {
+        return {
+          primary: `'${targetName}' is multi-instance in the target process, but no source activity is mapped to it. Map a multi-instance source activity to it, or remove this mapping.`,
+          raw: rawMessage
+        };
+      }
+
+      return {
+        primary: `'${targetName}' is inside the multi-instance '${parentName}', which no source activity is mapped to. Map the parent first, or remove this mapping.`,
+        raw: rawMessage
+      };
+    }
+
+    return {
+      primary: rawMessage,
+      raw: rawMessage
+    };
+  }
+
+
+  private getActivityName(activityId: string): string {
+    if (this.targetElementNames && this.targetElementNames.has(activityId)) {
+      const name = this.targetElementNames.get(activityId);
+      if (name && name.trim()) {
+        return name.trim();
+      }
+    }
+
+    if (this.viewer) {
+      try {
+        const elementRegistry = this.viewer.get('elementRegistry');
+        const element = elementRegistry.get(activityId);
+
+        if (element && element.businessObject) {
+          const name = element.businessObject.name;
+          if (name && name.trim()) {
+            return name.trim();
+          }
+        }
+      } catch (e) {
+      }
+    }
+
+    return activityId;
   }
 
   private getFailuresForActivity(activityId: string): string[] {
@@ -1327,26 +1550,31 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     const instructions = this.editableInstructions || [];
     const validationStates = parseInstructionReports(this.migrationReport, instructions);
 
+    const accumulatedFailures: string[] = [];
+
+    const activityIdsToCheck = [activityId, `${activityId}#multiInstanceBody`];
+
     for (let i = 0; i < instructions.length; i++) {
       const instruction = instructions[i];
-      const isSource = instruction.sourceActivityIds.includes(activityId);
-      const isTarget = instruction.targetActivityIds.includes(activityId);
+      const sourceId = instruction.sourceActivityIds[0];
+      const targetId = instruction.targetActivityIds[0];
 
-      if (isSource || isTarget) {
-        const sourceId = instruction.sourceActivityIds[0];
-        const targetId = instruction.targetActivityIds[0];
+      const isRelevant = activityIdsToCheck.some(id =>
+        instruction.sourceActivityIds.includes(id) || instruction.targetActivityIds.includes(id)
+      );
 
+      if (isRelevant) {
         const state = validationStates.find(
           s => s.sourceActivityId === sourceId && s.targetActivityId === targetId
         );
 
         if (state && state.failures.length > 0) {
-          return state.failures;
+          accumulatedFailures.push(...state.failures);
         }
       }
     }
 
-    return [];
+    return accumulatedFailures;
   }
 
   private isEventType(type: string): boolean {
@@ -1356,6 +1584,30 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     ));
   }
 
+
+  private getBpmnDomElement(activityId: string): Element | null {
+    if (!this.xml) return null;
+
+    try {
+      let doc: Document;
+      if (this.cachedXml === this.xml && this.cachedDocument) {
+        doc = this.cachedDocument;
+      } else {
+        const parser = new DOMParser();
+        doc = parser.parseFromString(this.xml, 'text/xml');
+        this.cachedXml = this.xml;
+        this.cachedDocument = doc;
+      }
+
+      const element = doc.querySelector(`[id="${activityId}"]`);
+      return element;
+    } catch (e) {
+      return null;
+    }
+  }
+
+
+
   private getUpdateEventTriggerForActivity(activityId: string): boolean {
     const instructions = this.editableInstructions || [];
     const instruction = instructions.find(instr => instr.sourceActivityIds.includes(activityId));
@@ -1363,11 +1615,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   }
 
   private updateEventTrigger(activityId: string, value: boolean): void {
-    const instructions = this.editableInstructions || [];
-    const instruction = instructions.find(instr => instr.sourceActivityIds.includes(activityId));
-    if (instruction) {
-      instruction.updateEventTrigger = value;
-    }
+    this.updateEventTriggerChange.emit({ sourceActivityId: activityId, value });
   }
 
   private getElementDisplayName(element: any): string {
@@ -1382,12 +1630,14 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     if (element.type === 'bpmn:Process' || element.type === 'bpmn:Collaboration') {
       this.subprocessStack = [];
     } else {
-      const existingIndex = this.subprocessStack.findIndex(item => item.id === element.id);
+      const elementShapeId = element.businessObject?.id || element.id;
+      const existingIndex = this.subprocessStack.findIndex(item => item.id === elementShapeId);
       if (existingIndex >= 0) {
         this.subprocessStack = this.subprocessStack.slice(0, existingIndex);
       } else if (this.currentRootElement) {
         const name = this.getElementDisplayName(this.currentRootElement);
-        this.subprocessStack.push({ id: this.currentRootElement.id, name, element: this.currentRootElement });
+        const subprocessId = this.currentRootElement.businessObject?.id || this.currentRootElement.id;
+        this.subprocessStack.push({ id: subprocessId, name, element: this.currentRootElement });
       }
     }
 
@@ -1404,6 +1654,14 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     }
 
     this.cdr.detectChanges();
+
+    const path = this.getLinkedNavigationPath();
+    const eventPayload = {
+      path,
+      depth: path.length,
+      breadcrumb: [...this.subprocessBreadcrumb]
+    };
+    this.navigationChange.emit(eventPayload);
   }
 
   private checkEventSubprocessScope(element: any): boolean {
@@ -1415,6 +1673,28 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       current = current.parent;
     }
     return false;
+  }
+
+  private isEventSubprocessStartEvent(element: any): boolean {
+    if (!element || element.type !== 'bpmn:StartEvent') {
+      return false;
+    }
+
+    const parent = element.parent;
+    if (!parent || parent.type !== 'bpmn:SubProcess' || !parent.businessObject?.triggeredByEvent) {
+      return false;
+    }
+
+    const eventDefinitions = element.businessObject?.eventDefinitions;
+    if (!eventDefinitions || eventDefinitions.length === 0) {
+      return false;
+    }
+
+    const supportedTypes = ['bpmn:MessageEventDefinition', 'bpmn:TimerEventDefinition',
+                           'bpmn:SignalEventDefinition', 'bpmn:ConditionalEventDefinition'];
+    return eventDefinitions.some((def: any) =>
+      supportedTypes.includes(def.$type)
+    );
   }
 
   private checkMultiInstanceScope(element: any): boolean {
@@ -1441,9 +1721,198 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
 
   navigateToSubprocessLevel(index: number): void {
     const item = this.subprocessStack[index];
-    if (!item || !this.viewer) return;
+    if (!item || !this.viewer) {
+      return;
+    }
+
+    try {
+      const canvas = this.viewer.get('canvas');
+      canvas.setRootElement(item.element);
+    } catch (e: any) {
+    }
+  }
+
+  navigateToSubprocessById(activityId: string): boolean {
+    try {
+      if (!this.viewer) {
+        return false;
+      }
+
+      const elementRegistry = this.viewer.get('elementRegistry');
+      const canvas = this.viewer.get('canvas');
+      const shapeElement = elementRegistry.get(activityId);
+
+      if (!shapeElement) {
+        return false;
+      }
+
+      const isSubprocess = shapeElement.type === 'bpmn:SubProcess' ||
+                           shapeElement.type === 'bpmn:Transaction' ||
+                           shapeElement.type === 'bpmn:AdHocSubProcess';
+      if (!isSubprocess) {
+        return false;
+      }
+
+      const planeId = activityId + '_plane';
+      const planeElement = elementRegistry.get(planeId);
+
+      if (!planeElement) {
+        return false;
+      }
+
+      canvas.setRootElement(planeElement);
+      return true;
+
+    } catch (e: any) {
+      return false;
+    }
+  }
+
+  navigateToRoot(): boolean {
+    if (!this.viewer || !this.initialRootElement) {
+      return false;
+    }
+
+    try {
+      const canvas = this.viewer.get('canvas');
+      canvas.setRootElement(this.initialRootElement);
+      return true;
+    } catch (e: any) {
+      return false;
+    }
+  }
+
+  navigateToPath(pathIds: string[]): number {
+    try {
+      if (!this.viewer) {
+        return 0;
+      }
+
+      if (pathIds.length === 0) {
+        this.navigateToRoot();
+        return 0;
+      }
+
+      const currentPath = this.getLinkedNavigationPath();
+
+      let commonPrefixLength = 0;
+      const minLength = Math.min(currentPath.length, pathIds.length);
+      for (let i = 0; i < minLength; i++) {
+        if (currentPath[i] === pathIds[i]) {
+          commonPrefixLength++;
+        } else {
+          break;
+        }
+      }
+
+      if (commonPrefixLength < currentPath.length) {
+        if (commonPrefixLength === 0) {
+          const success = this.navigateToRoot();
+          if (!success) {
+            return 0;
+          }
+        } else {
+          const ancestorId = pathIds[commonPrefixLength - 1];
+          const ancestorPlaneId = ancestorId + '_plane';
+
+          const elementRegistry = this.viewer.get('elementRegistry');
+          const planeElement = elementRegistry.get(ancestorPlaneId);
+
+          if (!planeElement) {
+            this.navigateToRoot();
+          } else {
+            const canvas = this.viewer.get('canvas');
+            canvas.setRootElement(planeElement);
+          }
+        }
+      }
+
+      let depth = commonPrefixLength;
+      for (let i = commonPrefixLength; i < pathIds.length; i++) {
+        const id = pathIds[i];
+        const success = this.navigateToSubprocessById(id);
+        if (!success) {
+          break;
+        }
+        depth++;
+      }
+
+      return depth;
+
+    } catch (e: any) {
+      return this.getLinkedNavigationPath().length;
+    }
+  }
+
+  navigateUp(levels: number): void {
+    if (!this.viewer || levels <= 0) return;
+
+    const currentPath = this.getLinkedNavigationPath();
+    const currentDepth = currentPath.length;
+    const targetDepth = Math.max(0, currentDepth - levels);
+
+    if (targetDepth === 0) {
+      this.navigateToRoot();
+    } else {
+      const targetPath = currentPath.slice(0, targetDepth);
+      this.navigateToPath(targetPath);
+    }
+  }
+
+  getCurrentDepth(): number {
+    return this.getLinkedNavigationPath().length;
+  }
+
+  getLinkedNavigationPath(): string[] {
+    const path: string[] = [];
+
+    for (const item of this.subprocessStack) {
+      if (item.element?.type === 'bpmn:Process' || item.element?.type === 'bpmn:Collaboration') {
+        continue;
+      }
+      if (item.id?.startsWith('__implicitroot_')) {
+        continue;
+      }
+      path.push(item.id);
+    }
+    if (this.currentRootElement &&
+        this.currentRootElement.type !== 'bpmn:Process' &&
+        this.currentRootElement.type !== 'bpmn:Collaboration') {
+      const currentId = this.currentRootElement.businessObject?.id || this.currentRootElement.id;
+
+      if (currentId && !currentId.startsWith('__implicitroot_')) {
+        path.push(currentId);
+      }
+    }
+
+    return path;
+  }
+
+  findSubprocessByName(name: string, type?: string): string | null {
+    if (!this.viewer) return null;
+
+    const elementRegistry = this.viewer.get('elementRegistry');
     const canvas = this.viewer.get('canvas');
-    canvas.setRootElement(item.element);
+    const currentRoot = canvas.getRootElement();
+
+    if (!currentRoot) return null;
+
+    const children = currentRoot.children || [];
+    const matches: any[] = [];
+
+    for (const child of children) {
+      const isSubprocess = child.type === 'bpmn:SubProcess' || child.type === 'bpmn:AdHocSubProcess';
+      if (!isSubprocess) continue;
+
+      const childName = child.businessObject?.name || child.id;
+      if (childName === name) {
+        if (!type || child.type === type) {
+          matches.push(child);
+        }
+      }
+    }
+
+    return matches.length === 1 ? matches[0].id : null;
   }
 
   shiftWindowLeft(): void {
@@ -1552,7 +2021,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     return elementRegistry.getAll();
   }
 
-  addCorrelateOverlays(messageNodes: Map<string, string>, onClick: (messageName: string) => void): void {
+  addCorrelateOverlays(messageNodes: Map<string, string>, onClick: (messageName: string, activityId?: string) => void): void {
     if (!this.viewer || !this.overlays) return;
     this.clearCorrelateOverlays();
 
@@ -1584,7 +2053,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
       btn.innerHTML = envelope;
       btn.addEventListener('click', (e: Event) => {
         e.stopPropagation();
-        this.ngZone.run(() => onClick(messageName));
+        this.ngZone.run(() => onClick(messageName, elementId));
       });
 
       try {

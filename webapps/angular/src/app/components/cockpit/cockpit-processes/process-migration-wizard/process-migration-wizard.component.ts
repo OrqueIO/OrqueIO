@@ -28,12 +28,14 @@ import { MigrationVariableModalComponent } from './migration-variable-modal.comp
 import { MigrationConfirmStepComponent, MigrationExecutionResult as ConfirmResult, MigrationExecutionPayload, ConfirmStepState } from './migration-confirm-step.component';
 import { MigrationResultsStepComponent } from './migration-results-step.component';
 import { MigrationExecutionResult } from './migration-execution-result.model';
+import { getEventTriggerState } from '../../../../shared/event-trigger-rules';
 import { classifyMigrationError } from './migration-error-classifier.utils';
 import { Anchor, getAnchorKey } from './migration-arrow-anchors';
 import { MigrationUndoToastService } from './migration-undo-toast.service';
 import { snapshotMapping, restoreMapping, MigrationState } from './migration-undo-utils';
 import { PlanVariable } from './migration-variables.utils';
 import { MigrationValidationService } from './migration-validation.service';
+import { parseInstructionReports, findInstructionFailuresWithBody } from '../../../../services/migration-validation.utils';
 
 type LoadingState = 'idle' | 'loading' | 'loaded' | 'error';
 
@@ -146,7 +148,9 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   sourceXmlLoading = signal(false);
   targetXmlLoading = signal(false);
 
-  // Activity statistics for badges (source only)
+  private cachedTargetXmlForNames: string | null = null;
+  private cachedTargetElementNames: Map<string, string> = new Map();
+
   sourceActivityStats = signal<ActivityStatistics[]>([]);
 
   sourceActivityBadges = computed<ActivityBadge[]>(() => {
@@ -208,6 +212,64 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     }));
   });
 
+  targetMultiInstanceDependencies = computed<Map<string, { parentActivityId: string; parentSourceActivityId: string; parentHasError: boolean; parentName: string }>>(() => {
+    const targetXml = this.targetXml();
+    const instructions = this.editableInstructions();
+    const report = this.migrationReport();
+
+    const result = new Map<string, { parentActivityId: string; parentSourceActivityId: string; parentHasError: boolean; parentName: string }>();
+
+    if (!targetXml || !instructions || !report) {
+      return result;
+    }
+
+    const elementMap = this.buildElementMap(targetXml);
+    const validationStates = parseInstructionReports(report, instructions);
+
+    const findMultiInstanceParent = (elementId: string): string | null => {
+      const element = elementMap.get(elementId);
+      if (!element) return null;
+
+      let current = element.parentElement;
+      while (current) {
+        const id = current.getAttribute('id');
+        if (id && current.querySelector(':scope > multiInstanceLoopCharacteristics')) {
+          return id;
+        }
+        current = current.parentElement;
+      }
+      return null;
+    };
+
+    elementMap.forEach((element, elementId) => {
+      const parentId = findMultiInstanceParent(elementId);
+      if (!parentId || parentId === elementId) return;
+
+      const parentInstruction = instructions.find(instr =>
+        !instr.sourceActivityIds[0].endsWith('#multiInstanceBody') &&
+        instr.targetActivityIds[0] === parentId
+      );
+
+      if (parentInstruction) {
+        const parentSourceId = parentInstruction.sourceActivityIds[0];
+        const failures = findInstructionFailuresWithBody(validationStates, parentSourceId, parentId);
+        const parentHasError = failures.length > 0;
+
+        const parentElement = elementMap.get(parentId);
+        const parentName = parentElement?.getAttribute('name')?.trim() || parentId;
+
+        result.set(elementId, {
+          parentActivityId: parentId,
+          parentSourceActivityId: parentSourceId,
+          parentHasError,
+          parentName
+        });
+      }
+    });
+
+    return result;
+  });
+
   // Migration plan
   migrationPlan = signal<MigrationPlanDto | null>(null);
   migrationReport = signal<MigrationPlanReportDto | null>(null);
@@ -229,6 +291,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
   // Debounced validation subject
   private validateSubject = new Subject<MigrationPlanDto>();
+  private updateEventTriggerSubject = new Subject<{ sourceActivityId: string; value: boolean }>();
 
   // Reactive subjects for definition changes
   private sourceDefinitionChangeSubject = new Subject<string | null>();
@@ -310,14 +373,67 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
   canGoToSetVariables = computed(() => this.setVariablesDisabledReason() === null);
 
-  // V4: Can proceed from Variables step to Select Instances step
+  detailedDisabledReason = computed<string | null>(() => {
+    const reason = this.setVariablesDisabledReason();
+
+    if (reason !== 'migration.fixInvalidMappings' && reason !== 'migration.unmappedActivitiesWithInstances') {
+      return null;
+    }
+
+    let mappingsWithErrors = 0;
+    if (reason === 'migration.fixInvalidMappings' || reason === 'migration.unmappedActivitiesWithInstances') {
+      const report = this.migrationReport();
+      const instructions = this.editableInstructions();
+
+      if (report && instructions) {
+        const validationStates = parseInstructionReports(report, instructions);
+
+        for (const instruction of instructions) {
+          const sourceId = instruction.sourceActivityIds[0];
+          const targetId = instruction.targetActivityIds[0];
+
+          if (sourceId.endsWith('#multiInstanceBody')) {
+            continue;
+          }
+
+          const failures = findInstructionFailuresWithBody(validationStates, sourceId, targetId);
+          if (failures.length > 0) {
+            mappingsWithErrors++;
+          }
+        }
+      }
+    }
+
+    const unmappedCount = this.unmappedActivitiesWithInstances().length;
+    const parts: string[] = [];
+
+    if (mappingsWithErrors > 0) {
+      const mappingText = mappingsWithErrors === 1
+        ? '1 mapping has errors'
+        : `${mappingsWithErrors} mappings have errors`;
+      parts.push(mappingText);
+    }
+
+    if (unmappedCount > 0) {
+      const unmappedText = unmappedCount === 1
+        ? '1 activity with running instances is not mapped'
+        : `${unmappedCount} activities with running instances are not mapped`;
+      parts.push(unmappedText);
+    }
+
+    if (parts.length === 0) {
+      return null;
+    }
+
+    return `Cannot continue: ${parts.join('; ')}.`;
+  });
+
   canProceedFromVariables = computed(() => {
     return this.validationService.areAllVariablesValid() &&
            !this.validationService.isValidationPending() &&
            !this.validationService.hasValidationErrors();
   });
 
-  // V4: Reason why cannot proceed from Variables step
   variablesDisabledReason = computed<string | null>(() => {
     if (this.validationService.isValidationPending()) {
       return 'migration.variables.validating';
@@ -331,27 +447,28 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     return null;
   });
 
-  // UI controls
   showMigrationPlan = true;
   linkDiagramsNavigation = signal(false);
 
   private isApplyingSync = false;
+  private applyingLinkedNavigation = false;
   private sourceViewboxListener: (() => void) | null = null;
   private targetViewboxListener: (() => void) | null = null;
   private sourceViewerReady = signal(false);
   private targetViewerReady = signal(false);
 
-  // Computed for enabling mapping buttons
+  private cachedSourceXml: string | null = null;
+  private cachedSourceElementMap: Map<string, Element> | null = null;
+  private cachedTargetXmlForElements: string | null = null;
+  private cachedTargetElementMap: Map<string, Element> | null = null;
+
   enableMappingButtons = computed(() => !!(this.sourceDefinitionId() && this.targetDefinitionId()));
 
-  // Effect to dismiss toast when context changes (source/target/step)
   private dismissToastOnContextChange = effect(() => {
-    // Track these signals to trigger effect on change
     this.sourceDefinitionId();
     this.targetDefinitionId();
     this.currentStep();
 
-    // Dismiss toast if visible (untracked to avoid circular dependency)
     untracked(() => {
       if (this.undoToastService.toastState().visible) {
         this.undoToastService.dismiss();
@@ -392,7 +509,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
     this.loadProcessDefinitions();
 
-    // Setup debounced validation
     this.validateSubject
       .pipe(
         debounceTime(250),
@@ -402,7 +518,15 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
         this.validateMigrationPlan(plan);
       });
 
-    // Setup source diagram loading pipeline
+    this.updateEventTriggerSubject
+      .pipe(
+        debounceTime(250),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(() => {
+        this.applyUpdateEventTriggerValidation();
+      });
+
     this.sourceDefinitionChangeSubject
       .pipe(
         tap(() => {
@@ -434,7 +558,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
       });
 
-    // Setup target diagram loading pipeline
     this.targetDefinitionChangeSubject
       .pipe(
         tap(() => {
@@ -460,7 +583,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
       });
 
-    // Setup plan generation pipeline
     this.planGenerationSubject
       .pipe(
         tap(() => {
@@ -485,9 +607,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
               const currentSource = this.sourceDefinitionId();
               const currentTarget = this.targetDefinitionId();
               if (plan && currentSource === sourceId && currentTarget === targetId) {
-                // Valid response for current selection
               } else if (currentSource !== sourceId || currentTarget !== targetId) {
-                // Discard late response
                 return;
               }
             })
@@ -501,16 +621,18 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
         takeUntilDestroyed(this.destroyRef)
       )
       .subscribe(plan => {
-        this.migrationPlan.set(plan);
         if (plan && plan.instructions) {
-          // Apply updateEventTrigger flags based on BPMN analysis
           const instructionsWithFlags = this.applyUpdateEventTriggerFlags(plan.instructions);
           this.editableInstructions.set(instructionsWithFlags);
 
-          // Update plan with flags for validation
+          // Store plan with the SAME instructions array as editableInstructions
+          // so that viewer mutations propagate to execution payload
           const planWithFlags = { ...plan, instructions: instructionsWithFlags };
+          this.migrationPlan.set(planWithFlags);
+
           this.validateMigrationPlan(planWithFlags);
         } else {
+          this.migrationPlan.set(plan);
           this.editableInstructions.set([]);
           this.planLoading.set(false);
         }
@@ -636,6 +758,34 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     }
 
     this.cdr.markForCheck();
+  }
+
+  /**
+   * @param xml
+   * @param activityId
+   * @returns
+   */
+  private getElementFromXml(xml: string | null, activityId: string): Element | null {
+    if (!xml) return null;
+
+    const elementMap = this.buildElementMap(xml);
+    return elementMap.get(activityId) || null;
+  }
+
+  /**
+   * @param xml
+   * @param activityId
+   * @returns
+   */
+  private getMultiInstanceType(xml: string | null, activityId: string): 'parallel' | 'sequential' | null {
+    const element = this.getElementFromXml(xml, activityId);
+    if (!element) return null;
+
+    const loopChar = element.querySelector('multiInstanceLoopCharacteristics');
+    if (!loopChar) return null;
+
+    const isSequential = loopChar.getAttribute('isSequential');
+    return isSequential === 'true' ? 'sequential' : 'parallel';
   }
 
   /**
@@ -803,8 +953,25 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.hoveredTargetActivityId.set(null);
     this.hoveredRemoveButtonSource.set(new Set());
 
+    // Reset navigation to root for both viewers when changing definitions
+    this.resetViewersNavigation();
+
     // Reset downstream wizard steps
     this.resetDownstream();
+  }
+
+  private resetViewersNavigation(): void {
+    this.applyingLinkedNavigation = true;
+    try {
+      if (this.sourceViewerComponent) {
+        this.sourceViewerComponent.navigateToRoot();
+      }
+      if (this.targetViewerComponent) {
+        this.targetViewerComponent.navigateToRoot();
+      }
+    } finally {
+      this.applyingLinkedNavigation = false;
+    }
   }
 
   /**
@@ -820,48 +987,28 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.confirmStepState.set(null);
   }
 
-  /**
-   * Determine if an activity should have updateEventTrigger = true.
-   * According to Camunda 7.24 docs: "By default, the update event trigger flag in cockpit migration
-   * is set for activities with message references"
-   * This includes:
-   * - Message boundary events (interrupting and non-interrupting)
-   * - Message intermediate catch events
-   * - Receive tasks
-   */
-  private shouldUpdateEventTrigger(activityId: string, elementMap: Map<string, Element>): boolean {
-    const element = elementMap.get(activityId);
-    if (!element) return false;
 
-    try {
-      const tagName = element.tagName;
-
-      if (tagName.includes('receiveTask')) {
-        return true;
-      }
-
-      if (tagName.includes('boundaryEvent') || tagName.includes('intermediateCatchEvent')) {
-        const messageEventDef = element.querySelector('messageEventDefinition');
-        if (messageEventDef) {
-          return true;
-        }
-      }
-
-      return false;
-    } catch (e) {
-      return false;
-    }
-  }
 
   /**
    * Parse BPMN XML and build a Map of element IDs to DOM elements.
+   * Uses separate caches for source and target XML to avoid cache collision.
    * @param xml The BPMN XML string to parse
    * @returns Map of element id -> Element, or empty Map if parsing fails
    */
   private buildElementMap(xml: string): Map<string, Element> {
-    const elementMap = new Map<string, Element>();
+    if (!xml) return new Map<string, Element>();
 
-    if (!xml) return elementMap;
+    // Check source cache first
+    if (this.cachedSourceXml === xml && this.cachedSourceElementMap) {
+      return this.cachedSourceElementMap;
+    }
+
+    // Check target cache
+    if (this.cachedTargetXmlForElements === xml && this.cachedTargetElementMap) {
+      return this.cachedTargetElementMap;
+    }
+
+    const elementMap = new Map<string, Element>();
 
     try {
       const parser = new DOMParser();
@@ -874,6 +1021,20 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
           elementMap.set(id, element);
         }
       });
+
+      const currentSourceXml = this.sourceXml();
+      const currentTargetXml = this.targetXml();
+
+      if (xml === currentSourceXml) {
+        this.cachedSourceXml = xml;
+        this.cachedSourceElementMap = elementMap;
+      } else if (xml === currentTargetXml) {
+        this.cachedTargetXmlForElements = xml;
+        this.cachedTargetElementMap = elementMap;
+      } else {
+        this.cachedSourceXml = xml;
+        this.cachedSourceElementMap = elementMap;
+      }
     } catch (e) {
     }
 
@@ -881,20 +1042,94 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Apply updateEventTrigger flag to instructions based on source BPMN analysis
+   * @param xml
+   * @returns
    */
+  private buildElementNameMap(xml: string): Map<string, string> {
+    if (!xml) return new Map<string, string>();
+
+    const elementMap = this.buildElementMap(xml);
+    const nameMap = new Map<string, string>();
+
+    elementMap.forEach((element, id) => {
+      const name = element.getAttribute('name');
+      if (name && name.trim()) {
+        nameMap.set(id, name.trim());
+      }
+    });
+
+    return nameMap;
+  }
+
+  targetElementNames(): Map<string, string> {
+    const xml = this.targetXml();
+    if (!xml) return new Map<string, string>();
+
+    if (this.cachedTargetXmlForNames === xml && this.cachedTargetElementNames) {
+      return this.cachedTargetElementNames;
+    }
+
+    this.cachedTargetElementNames = this.buildElementNameMap(xml);
+    this.cachedTargetXmlForNames = xml;
+    return this.cachedTargetElementNames;
+  }
+
   private applyUpdateEventTriggerFlags(instructions: MigrationInstructionDto[]): MigrationInstructionDto[] {
     const sourceXml = this.sourceXml();
     if (!sourceXml) return instructions;
 
     const elementMap = this.buildElementMap(sourceXml);
+    const existingChoices = this.editableInstructions();
 
-    return instructions.map(instr => ({
-      ...instr,
-      updateEventTrigger: instr.sourceActivityIds.some(activityId =>
-        this.shouldUpdateEventTrigger(activityId, elementMap)
-      )
-    }));
+    const userChoicesMap = new Map<string, boolean>();
+    existingChoices.forEach(existing => {
+      const key = this.getInstructionKey(existing);
+      if (existing.updateEventTrigger !== undefined && existing.updateEventTrigger !== null) {
+        userChoicesMap.set(key, existing.updateEventTrigger);
+      }
+    });
+
+    return instructions.map(instr => {
+      const instrKey = this.getInstructionKey(instr);
+      let finalFlag: boolean | undefined = undefined;
+
+      for (const activityId of instr.sourceActivityIds) {
+        const element = elementMap.get(activityId);
+        if (element) {
+          const state = getEventTriggerState(element);
+          if (state.forced) {
+            finalFlag = true;
+            break;
+          }
+        }
+      }
+
+      if (finalFlag === undefined && userChoicesMap.has(instrKey)) {
+        finalFlag = userChoicesMap.get(instrKey)!;
+      }
+
+      if (finalFlag === undefined) {
+        for (const activityId of instr.sourceActivityIds) {
+          const element = elementMap.get(activityId);
+          if (element) {
+            const state = getEventTriggerState(element);
+            if (state.available && state.checkedByDefault) {
+              finalFlag = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (finalFlag === undefined) {
+        finalFlag = instr.updateEventTrigger || false;
+      }
+
+      return {
+        ...instr,
+        updateEventTrigger: finalFlag
+      };
+    });
   }
 
   onSourceKeyChange(key: string): void {
@@ -1026,7 +1261,11 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   mappedSourceActivityIds = computed(() => {
     const mapped = new Set<string>();
     this.editableInstructions().forEach(instr => {
-      instr.sourceActivityIds.forEach(id => mapped.add(id));
+      instr.sourceActivityIds.forEach(id => {
+        if (!id.endsWith('#multiInstanceBody')) {
+          mapped.add(id);
+        }
+      });
     });
     return mapped;
   });
@@ -1074,7 +1313,11 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   mappedTargetActivityIds = computed(() => {
     const mapped = new Set<string>();
     this.editableInstructions().forEach(instr => {
-      instr.targetActivityIds.forEach(id => mapped.add(id));
+      instr.targetActivityIds.forEach(id => {
+        if (!id.endsWith('#multiInstanceBody')) {
+          mapped.add(id);
+        }
+      });
     });
     return mapped;
   });
@@ -1118,14 +1361,51 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     const sourceId = this.mappingSourceActivityId();
     if (!sourceId) return;
 
+    let updateEventTrigger = false;
+    const sourceXml = this.sourceXml();
+    if (sourceXml) {
+      const elementMap = this.buildElementMap(sourceXml);
+      const element = elementMap.get(sourceId);
+      if (element) {
+        const state = getEventTriggerState(element);
+        updateEventTrigger = state.checkedByDefault || state.forced;
+      }
+    }
+
     const newInstruction: MigrationInstructionDto = {
       sourceActivityIds: [sourceId],
       targetActivityIds: [targetActivityId],
-      updateEventTrigger: false
+      updateEventTrigger
     };
 
+    const instructionsToAdd: MigrationInstructionDto[] = [newInstruction];
+
+    const sourceMiType = this.getMultiInstanceType(sourceXml, sourceId);
+    const targetXml = this.targetXml();
+    const targetMiType = this.getMultiInstanceType(targetXml, targetActivityId);
+
+    if (sourceMiType && targetMiType) {
+      const sourceBodyId = `${sourceId}#multiInstanceBody`;
+      const targetBodyId = `${targetActivityId}#multiInstanceBody`;
+
+      const current = this.editableInstructions();
+      const bodyInstructionExists = current.some(instr =>
+        instr.sourceActivityIds.includes(sourceBodyId) &&
+        instr.targetActivityIds.includes(targetBodyId)
+      );
+
+      if (!bodyInstructionExists) {
+        const bodyInstruction: MigrationInstructionDto = {
+          sourceActivityIds: [sourceBodyId],
+          targetActivityIds: [targetBodyId],
+          updateEventTrigger
+        };
+        instructionsToAdd.push(bodyInstruction);
+      }
+    }
+
     const current = this.editableInstructions();
-    this.editableInstructions.set([...current, newInstruction]);
+    this.editableInstructions.set([...current, ...instructionsToAdd]);
 
     const plan = this.migrationPlan();
     if (plan) {
@@ -1162,8 +1442,14 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // Perform deletion
-    const filtered = current.filter(instr => !instr.sourceActivityIds.includes(sourceActivityId));
+    let filtered = current.filter(instr => !instr.sourceActivityIds.includes(sourceActivityId));
+
+    const sourceMiType = this.getMultiInstanceType(this.sourceXml(), sourceActivityId);
+    if (sourceMiType) {
+      const sourceBodyId = `${sourceActivityId}#multiInstanceBody`;
+      filtered = filtered.filter(instr => !instr.sourceActivityIds.includes(sourceBodyId));
+    }
+
     this.editableInstructions.set(filtered);
 
     const anchors = this.customAnchors();
@@ -1220,6 +1506,39 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.hoveredRemoveButtonSource.set(new Set());
 
     this.undoToastService.dismiss();
+  }
+
+  onUpdateEventTriggerChange(change: { sourceActivityId: string; value: boolean }): void {
+    const current = this.editableInstructions();
+    const instructionIndex = current.findIndex(instr => instr.sourceActivityIds.includes(change.sourceActivityId));
+
+    if (instructionIndex === -1) return;
+
+    const updatedInstructions = current.map((instr, idx) =>
+      idx === instructionIndex
+        ? { ...instr, updateEventTrigger: change.value }
+        : instr
+    );
+
+    this.editableInstructions.set(updatedInstructions);
+
+    const plan = this.migrationPlan();
+    if (plan) {
+      const updatedPlan = {
+        ...plan,
+        instructions: updatedInstructions
+      };
+      this.migrationPlan.set(updatedPlan);
+    }
+
+    this.updateEventTriggerSubject.next(change);
+  }
+
+  private applyUpdateEventTriggerValidation(): void {
+    const plan = this.migrationPlan();
+    if (plan) {
+      this.validateSubject.next(plan);
+    }
   }
 
   /**
@@ -1544,7 +1863,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   onKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'Delete' && event.key !== 'Suppr') return;
 
-    // Don't trigger if focus is in an input element
     const activeElement = document.activeElement;
     if (activeElement && (
       activeElement.tagName === 'INPUT' ||
@@ -1576,6 +1894,60 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
   onTargetViewerReady(): void {
     this.targetViewerReady.set(true);
+  }
+
+  onSourceNavigationChange(event: { path: string[]; depth: number; breadcrumb: string[] }): void {
+    if (!this.linkDiagramsNavigation() || this.applyingLinkedNavigation) {
+      return;
+    }
+
+    this.syncNavigationToTarget(event);
+  }
+
+  onTargetNavigationChange(event: { path: string[]; depth: number; breadcrumb: string[] }): void {
+    if (!this.linkDiagramsNavigation() || this.applyingLinkedNavigation) {
+      return;
+    }
+
+    this.syncNavigationToSource(event);
+  }
+
+  private syncNavigationToTarget(sourceNav: { path: string[]; depth: number; breadcrumb: string[] }): void {
+    if (!this.targetViewerComponent) return;
+
+    this.applyingLinkedNavigation = true;
+    try {
+      this.targetViewerComponent.navigateToPath(sourceNav.path);
+    } finally {
+      this.applyingLinkedNavigation = false;
+    }
+  }
+
+  private syncNavigationToSource(targetNav: { path: string[]; depth: number; breadcrumb: string[] }): void {
+    if (!this.sourceViewerComponent) return;
+
+    this.applyingLinkedNavigation = true;
+    try {
+      this.sourceViewerComponent.navigateToPath(targetNav.path);
+    } finally {
+      this.applyingLinkedNavigation = false;
+    }
+  }
+
+  private tryFallbackNavigation(viewer: any, nav: { subprocessStack: Array<{ id: string; name: string }> }, currentDepth: number): void {
+    // Try to navigate to remaining levels using name matching
+    for (let i = currentDepth; i < nav.subprocessStack.length; i++) {
+      const item = nav.subprocessStack[i];
+      const matchedId = viewer.findSubprocessByName(item.name);
+
+      if (matchedId) {
+        const success = viewer.navigateToSubprocessById(matchedId);
+        if (!success) break;
+      } else {
+        // No match found, stop here
+        break;
+      }
+    }
   }
 
   private setupLinkedNavigation(): void {
