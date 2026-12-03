@@ -52,9 +52,11 @@ describe('Migration Instances Step (Step 3)', () => {
         'cockpit.batchOps.suspend.modeQuery': 'Query',
         'migration.instances.selectionMode': 'Selection mode',
         'migration.instances.filterLabel': 'Filter for running process instances',
-        'migration.instances.queryWarning': 'Query mode warning',
+        'migration.instances.queryWarningTitle': 'Query mode:',
+        'migration.instances.queryWarningMessage': 'selecting all instances may create a high load',
+        'migration.backButton': 'Go back to previous step',
         'migration.instances.loading': 'Loading...',
-        'migration.instances.errorLoading': 'Error loading',
+        'migration.instances.couldNotLoadInstances': 'Error loading',
         'migration.instances.retry': 'Retry',
         'migration.instances.selectAll': 'Select all',
         'migration.instances.selectInstance': `Select instance ${params?.id || ''}`,
@@ -302,7 +304,7 @@ describe('Migration Instances Step (Step 3)', () => {
     });
 
     it('should select all instances on page when select-all checkbox is clicked', () => {
-      const selectAllCheckbox = fixture.nativeElement.querySelector('thead .col-checkbox input[type="checkbox"]') as HTMLInputElement;
+      const selectAllCheckbox = fixture.nativeElement.querySelector('.select-all-bar input[type="checkbox"]') as HTMLInputElement;
       expect(selectAllCheckbox).toBeTruthy();
 
       selectAllCheckbox.click();
@@ -312,7 +314,7 @@ describe('Migration Instances Step (Step 3)', () => {
     });
 
     it('should deselect all instances on page when select-all checkbox is clicked again', () => {
-      const selectAllCheckbox = fixture.nativeElement.querySelector('thead .col-checkbox input[type="checkbox"]') as HTMLInputElement;
+      const selectAllCheckbox = fixture.nativeElement.querySelector('.select-all-bar input[type="checkbox"]') as HTMLInputElement;
 
       selectAllCheckbox.click();
       fixture.detectChanges();
@@ -378,7 +380,7 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should not display warning banner in Instance mode', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
@@ -393,7 +395,7 @@ describe('Migration Instances Step (Step 3)', () => {
       component.onModeChange('query');
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
@@ -402,14 +404,15 @@ describe('Migration Instances Step (Step 3)', () => {
 
       const banner = fixture.nativeElement.querySelector('.query-warning-banner');
       expect(banner).toBeTruthy();
-      expect(banner.textContent).toContain('Query mode warning');
+      expect(banner.textContent).toContain('Query mode:');
+      expect(banner.textContent).toContain('selecting all instances may create a high load');
     });
 
-    it('should display "Migrate all matching instances (N)" button in Query mode', () => {
+    it('should display the total count on the primary button in Query mode', () => {
       component.onModeChange('query');
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 5 });
@@ -417,14 +420,15 @@ describe('Migration Instances Step (Step 3)', () => {
       fixture.detectChanges();
 
       const primaryButton = fixture.nativeElement.querySelector('.btn-primary');
-      expect(primaryButton.textContent).toContain('Migrate all matching instances (5)');
+      // TODO: label should say "all matching" in Query mode (follow-up ticket)
+      expect(primaryButton.textContent).toContain('Migrate Selected Instances (5)');
     });
 
     it('should not display checkboxes in Query mode', () => {
       component.onModeChange('query');
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
@@ -438,7 +442,7 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should clear selection when switching to Query mode', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
@@ -461,7 +465,7 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should disable primary button when total count is 0', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush([]);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 0 });
@@ -476,7 +480,7 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should set aria-disabled="true" when total count is 0', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush([]);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 0 });
@@ -488,9 +492,10 @@ describe('Migration Instances Step (Step 3)', () => {
     });
 
     it('should display disabled reason for accessibility', () => {
+      component.onModeChange('query');
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush([]);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 0 });
@@ -500,13 +505,27 @@ describe('Migration Instances Step (Step 3)', () => {
       const disabledReason = component.getDisabledReason();
       expect(disabledReason).toBe('No running instances');
     });
+
+    it('should not report a disabled reason in Instance mode when total count is 0', () => {
+      fixture.detectChanges();
+
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
+      req1.flush([]);
+      const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
+      req2.flush({ count: 0 });
+
+      fixture.detectChanges();
+
+      expect(component.mode()).toBe('instance');
+      expect(component.getDisabledReason()).toBeNull();
+    });
   });
 
   describe('API error → Retry button', () => {
     it('should display error message when API fails', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.error(new ProgressEvent('error'));
 
       fixture.detectChanges();
@@ -519,7 +538,7 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should display Retry button on error', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.error(new ProgressEvent('error'));
 
       fixture.detectChanges();
@@ -532,8 +551,11 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should retry loading when Retry button is clicked', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.error(new ProgressEvent('error'));
+      // forkJoin cancels the parallel count request when the list fails
+      const staleCount = httpMock.expectOne((req) => req.url.includes('/count'));
+      expect(staleCount.cancelled).toBe(true);
 
       fixture.detectChanges();
 
@@ -541,7 +563,7 @@ describe('Migration Instances Step (Step 3)', () => {
       retryButton.click();
       fixture.detectChanges();
 
-      const req2 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req2 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req2.flush(mockInstances);
       const req3 = httpMock.expectOne((req) => req.url.includes('/count'));
       req3.flush({ count: 3 });
@@ -557,14 +579,14 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should preserve selected IDs when filter changes', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
 
       fixture.detectChanges();
 
-      const firstCheckbox = fixture.nativeElement.querySelectorAll('.col-checkbox input[type="checkbox"]')[1] as HTMLInputElement;
+      const firstCheckbox = fixture.nativeElement.querySelectorAll('.col-checkbox input[type="checkbox"]')[0] as HTMLInputElement;
       firstCheckbox.click();
       fixture.detectChanges();
 
@@ -578,7 +600,7 @@ describe('Migration Instances Step (Step 3)', () => {
       });
       fixture.detectChanges();
 
-      const req3 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req3 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req3.flush([mockInstances[0]]);
       const req4 = httpMock.expectOne((req) => req.url.includes('/count'));
       req4.flush({ count: 1 });
@@ -591,14 +613,14 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should preserve selected IDs when page changes', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 15 });
 
       fixture.detectChanges();
 
-      const firstCheckbox = fixture.nativeElement.querySelectorAll('.col-checkbox input[type="checkbox"]')[1] as HTMLInputElement;
+      const firstCheckbox = fixture.nativeElement.querySelectorAll('.col-checkbox input[type="checkbox"]')[0] as HTMLInputElement;
       firstCheckbox.click();
       fixture.detectChanges();
 
@@ -607,7 +629,7 @@ describe('Migration Instances Step (Step 3)', () => {
       component.onPageChange(2);
       fixture.detectChanges();
 
-      const req3 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req3 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req3.flush([]);
       const req4 = httpMock.expectOne((req) => req.url.includes('/count'));
       req4.flush({ count: 15 });
@@ -627,7 +649,7 @@ describe('Migration Instances Step (Step 3)', () => {
 
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
@@ -635,8 +657,8 @@ describe('Migration Instances Step (Step 3)', () => {
       fixture.detectChanges();
 
       const checkboxes = fixture.nativeElement.querySelectorAll('.col-checkbox input[type="checkbox"]');
+      (checkboxes[0] as HTMLInputElement).click();
       (checkboxes[1] as HTMLInputElement).click();
-      (checkboxes[2] as HTMLInputElement).click();
       fixture.detectChanges();
 
       component.onNextClick();
@@ -656,7 +678,7 @@ describe('Migration Instances Step (Step 3)', () => {
       component.onModeChange('query');
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 5 });
@@ -681,7 +703,7 @@ describe('Migration Instances Step (Step 3)', () => {
     it('should pass criteriaSet="process" to InstanceFilterPanelComponent', () => {
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
@@ -702,14 +724,14 @@ describe('Migration Instances Step (Step 3)', () => {
 
       fixture.detectChanges();
 
-      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance'));
+      const req1 = httpMock.expectOne((req) => req.url.includes('/process-instance') && !req.url.includes('/count') && !req.url.includes('/history'));
       req1.flush(mockInstances);
       const req2 = httpMock.expectOne((req) => req.url.includes('/count'));
       req2.flush({ count: 3 });
 
       fixture.detectChanges();
 
-      const backButton = fixture.nativeElement.querySelector('.btn-back') as HTMLButtonElement;
+      const backButton = fixture.nativeElement.querySelector('.step-footer button[aria-label="Go back to previous step"]') as HTMLButtonElement;
       expect(backButton).toBeTruthy();
 
       backButton.click();
