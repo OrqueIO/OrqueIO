@@ -12,7 +12,7 @@ describe('migration-badge.utils', () => {
       expect(result.targetBadges).toEqual([]);
     });
 
-    it('should return unmapped badges for activities with instances when no plan exists', () => {
+    it('should return empty badges when no plan exists even if activities have instances', () => {
       const stats: ActivityStatistics[] = [
         { id: 'task1', instances: 5, incidents: 0 },
         { id: 'task2', instances: 0, incidents: 0 },
@@ -21,17 +21,7 @@ describe('migration-badge.utils', () => {
 
       const result = calculateMigrationBadges(null, null, stats);
 
-      expect(result.sourceBadges).toHaveLength(2);
-      expect(result.sourceBadges[0]).toEqual({
-        activityId: 'task1',
-        type: 'unmapped',
-        tooltip: '5 active instance(s), no migration mapping'
-      });
-      expect(result.sourceBadges[1]).toEqual({
-        activityId: 'task3',
-        type: 'unmapped',
-        tooltip: '3 active instance(s), no migration mapping'
-      });
+      expect(result.sourceBadges).toEqual([]);
       expect(result.targetBadges).toEqual([]);
     });
 

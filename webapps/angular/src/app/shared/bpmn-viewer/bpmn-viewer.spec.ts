@@ -449,7 +449,7 @@ describe('BpmnViewerComponent — correlate overlay click triggers change detect
     await fixture.whenStable();
 
     // Assert: callback was called with the message name
-    expect(callbackSpy).toHaveBeenCalledWith('test-message');
+    expect(callbackSpy).toHaveBeenCalledWith('test-message', 'Task_1');
     expect(callbackSpy).toHaveBeenCalledTimes(1);
 
     // The key assertion: change detection was triggered (no manual detectChanges needed)

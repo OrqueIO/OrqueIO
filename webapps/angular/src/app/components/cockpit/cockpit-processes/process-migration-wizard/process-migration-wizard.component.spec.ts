@@ -1,10 +1,10 @@
 import 'zone.js';
 import 'zone.js/testing';
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { of, throwError, Subject, delay } from 'rxjs';
-import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterEach, vi } from 'vitest';
 import { ProcessMigrationWizardComponent } from './process-migration-wizard.component';
 import { CockpitService, ProcessDefinitionStatistics } from '../../../../services/cockpit.service';
 import { ProcessDefinitionService, ProcessDefinition } from '../../../../services/process-definition.service';
@@ -2864,6 +2864,8 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
   });
 
   describe('Integration: checkbox updateEventTrigger propagation from viewer to payload', () => {
+    afterEach(() => vi.useRealTimers());
+
     const messageCatchXml = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/Model"
                   xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
@@ -2933,7 +2935,8 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       expect(plan.instructions[0].updateEventTrigger).toBe(!initialValue);
     });
 
-    it('propagates checkbox change via Output handler to validation and execution payloads', fakeAsync(() => {
+    it('propagates checkbox change via Output handler to validation and execution payloads', () => {
+      vi.useFakeTimers();
       // This test verifies that checkbox change propagates synchronously to state and triggers debounced validation
       processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
 
@@ -2956,7 +2959,7 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       migrationService.executeMigration = vi.fn().mockReturnValue(of({ migratedCount: 1 }));
 
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       // Setup mapping
       component.onSourceKeyChange('OrderProcess');
@@ -2964,10 +2967,10 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       component.onTargetKeyChange('OrderProcess');
       component.onTargetVersionChange(2);
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       // Wait for plan generation + initial validation
-      tick(350);
+      vi.advanceTimersByTime(350);
       fixture.detectChanges();
 
       const initialValidateCount = validateCallCount;
@@ -2982,8 +2985,8 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       // Validation hasn't been called yet (debounced)
       expect(validateCallCount).toBe(initialValidateCount);
 
-      // Wait for debounce (250ms)
-      tick(250);
+      // Two chained debounces: updateEventTriggerSubject (250ms) then validateSubject (250ms)
+      vi.advanceTimersByTime(500);
       fixture.detectChanges();
 
       // Now validation was called with updated value
@@ -3020,14 +3023,15 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       });
 
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       expect(migrationService.executeMigration).toHaveBeenCalled();
       const executionPayload = migrationService.executeMigration.mock.calls[0][0];
       expect(executionPayload.migrationPlan.instructions[0].updateEventTrigger).toBe(true);
-    }));
+    });
 
-    it('ensures immutability: original instruction object is not modified', fakeAsync(() => {
+    it('ensures immutability: original instruction object is not modified', () => {
+      vi.useFakeTimers();
       processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
 
       const originalInstruction = {
@@ -3046,16 +3050,16 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
 
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       component.onSourceKeyChange('OrderProcess');
       component.onSourceVersionChange(1);
       component.onTargetKeyChange('OrderProcess');
       component.onTargetVersionChange(2);
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
-      tick(350);
+      vi.advanceTimersByTime(350);
       fixture.detectChanges();
 
       const instructionBeforeChange = component.editableInstructions()[0];
@@ -3066,7 +3070,7 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       expect(instructionBeforeChange.updateEventTrigger).toBe(valueBeforeChange);
       expect(component.editableInstructions()[0]).not.toBe(instructionBeforeChange);
       expect(component.editableInstructions()[0].updateEventTrigger).toBe(false);
-    }));
+    });
   });
 
   describe('MigrationPlan synchronization with editableInstructions', () => {
@@ -3090,6 +3094,8 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
   });
 
   describe('Debounce behavior: state synchronous, validation debounced', () => {
+    afterEach(() => vi.useRealTimers());
+
     const messageCatchXml = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/Model"
                   xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
@@ -3106,7 +3112,8 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
   <bpmn:message id="Message_2" name="TestMessage2" />
 </bpmn:definitions>`;
 
-    it('preserves both changes when two checkboxes are toggled within 250ms', fakeAsync(() => {
+    it('preserves both changes when two checkboxes are toggled within 250ms', () => {
+      vi.useFakeTimers();
       processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
 
       const planV1toV2 = {
@@ -3122,18 +3129,18 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       migrationService.validateMigrationPlan.mockReturnValue(of({ instructionReports: [] }));
 
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       component.onSourceKeyChange('OrderProcess');
       component.onSourceVersionChange(1);
       component.onTargetKeyChange('OrderProcess');
       component.onTargetVersionChange(2);
       fixture.detectChanges();
-      tick(350);
+      vi.advanceTimersByTime(350);
 
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
 
-      tick(100);
+      vi.advanceTimersByTime(100);
 
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message2', value: true });
 
@@ -3141,9 +3148,10 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       expect(component.editableInstructions()[1].updateEventTrigger).toBe(true);
       expect(component.migrationPlan()?.instructions[0].updateEventTrigger).toBe(true);
       expect(component.migrationPlan()?.instructions[1].updateEventTrigger).toBe(true);
-    }));
+    });
 
-    it('includes change in execution payload when clicking next step immediately after toggle', fakeAsync(() => {
+    it('includes change in execution payload when clicking next step immediately after toggle', () => {
+      vi.useFakeTimers();
       processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
 
       const planV1toV2 = {
@@ -3159,14 +3167,14 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       migrationService.executeMigration = vi.fn().mockReturnValue(of({ migratedCount: 1 }));
 
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       component.onSourceKeyChange('OrderProcess');
       component.onSourceVersionChange(1);
       component.onTargetKeyChange('OrderProcess');
       component.onTargetVersionChange(2);
       fixture.detectChanges();
-      tick(350);
+      vi.advanceTimersByTime(350);
 
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
 
@@ -3196,14 +3204,15 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
         totalCount: 1
       });
 
-      tick();
+      vi.advanceTimersByTime(0);
 
       expect(migrationService.executeMigration).toHaveBeenCalled();
       const executionPayload = migrationService.executeMigration.mock.calls[0][0];
       expect(executionPayload.migrationPlan.instructions[0].updateEventTrigger).toBe(true);
-    }));
+    });
 
-    it('triggers validation only once after multiple rapid changes', fakeAsync(() => {
+    it('triggers validation only once after multiple rapid changes', () => {
+      vi.useFakeTimers();
       processDefinitionService.getBpmn20Xml.mockReturnValue(of(messageCatchXml));
 
       const planV1toV2 = {
@@ -3222,31 +3231,32 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
       });
 
       fixture.detectChanges();
-      tick();
+      vi.advanceTimersByTime(0);
 
       component.onSourceKeyChange('OrderProcess');
       component.onSourceVersionChange(1);
       component.onTargetKeyChange('OrderProcess');
       component.onTargetVersionChange(2);
       fixture.detectChanges();
-      tick(350);
+      vi.advanceTimersByTime(350);
 
       const countBeforeChanges = validateCallCount;
 
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
-      tick(50);
+      vi.advanceTimersByTime(50);
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: false });
-      tick(50);
+      vi.advanceTimersByTime(50);
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
-      tick(50);
+      vi.advanceTimersByTime(50);
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: false });
-      tick(50);
+      vi.advanceTimersByTime(50);
       component.onUpdateEventTriggerChange({ sourceActivityId: 'Catch_Message1', value: true });
 
       expect(validateCallCount).toBe(countBeforeChanges);
 
-      tick(250);
+      // Two chained debounces: updateEventTriggerSubject (250ms) then validateSubject (250ms)
+      vi.advanceTimersByTime(500);
       expect(validateCallCount).toBe(countBeforeChanges + 1);
-    }));
+    });
   });
 });

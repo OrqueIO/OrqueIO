@@ -5,7 +5,8 @@ import {
   validateVariableDraft,
   toPlanVariable,
   displayValue,
-  VariableDraft
+  VariableDraft,
+  MAX_VARIABLE_NAME_LENGTH
 } from './migration-variables.utils';
 
 describe('migration-variables.utils', () => {
@@ -218,10 +219,12 @@ describe('migration-variables.utils', () => {
       expect(errors).toBeNull();
     });
 
-    it('should handle very long name', () => {
-      const draft: VariableDraft = { name: 'a'.repeat(500), type: 'String', value: 'test' };
-      const errors = validateVariableDraft(draft, []);
-      expect(errors).toBeNull();
+    it('should accept a name of MAX_VARIABLE_NAME_LENGTH chars and reject a longer one', () => {
+      const maxDraft: VariableDraft = { name: 'a'.repeat(MAX_VARIABLE_NAME_LENGTH), type: 'String', value: 'test' };
+      expect(validateVariableDraft(maxDraft, [])).toBeNull();
+
+      const tooLongDraft: VariableDraft = { name: 'a'.repeat(MAX_VARIABLE_NAME_LENGTH + 1), type: 'String', value: 'test' };
+      expect(validateVariableDraft(tooLongDraft, [])).toEqual({ name: 'migration.variables.errorNameTooLong' });
     });
 
     it('should reject NaN-like values for Integer', () => {

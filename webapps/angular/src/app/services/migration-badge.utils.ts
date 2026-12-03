@@ -18,6 +18,10 @@ export interface MigrationBadgeResult {
 /**
  * Pure function to calculate migration badges for source and target diagrams.
  *
+ * Returns empty badge lists when there is no plan or the plan has no instructions:
+ * "unmapped" badges (source activities with active instances but no instruction)
+ * are only computed once a plan with instructions exists.
+ *
  * @param plan The generated migration plan
  * @param report The validation report for the plan
  * @param sourceStats Activity statistics for the source process (for unmapped detection)

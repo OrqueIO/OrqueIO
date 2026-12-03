@@ -2,7 +2,7 @@ import 'zone.js';
 import 'zone.js/testing';
 import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
 import { MigrationService } from './migration.service';
 import { MigrationPlanDto, MigrationPlanReportDto } from './migration.model';
@@ -100,15 +100,20 @@ describe('MigrationService', () => {
     req.error(new ProgressEvent('error'));
   });
 
-  it('should return null on validate error', () => {
+  it('should propagate the HTTP error on validate error', () => {
+    expect.assertions(2);
     const plan: MigrationPlanDto = {
       sourceProcessDefinitionId: 'pd1:1',
       targetProcessDefinitionId: 'pd1:2',
       instructions: []
     };
 
-    service.validateMigrationPlan(plan).subscribe(report => {
-      expect(report).toBeNull();
+    service.validateMigrationPlan(plan).subscribe({
+      next: () => expect.unreachable('validate should error, not emit a report'),
+      error: (err: HttpErrorResponse) => {
+        expect(err).toBeInstanceOf(HttpErrorResponse);
+        expect(err.status).toBe(0);
+      }
     });
 
     const req = httpMock.expectOne(`${baseUrl}/migration/validate`);
