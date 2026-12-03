@@ -5,6 +5,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { catchError, of } from 'rxjs';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { faSpinner, faCheck, faTimes, faExclamationTriangle, faArrowRight, faArrowDown, faChevronDown, faChevronUp } from '@fortawesome/free-solid-svg-icons';
 
@@ -365,7 +366,7 @@ export class MigrationConfirmStepComponent {
     const query = buildRuntimeProcessInstanceQuery(criteria, sourceDefinitionId);
 
     this.processInstanceService.queryRuntimeProcessInstancesCount(query)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(catchError(() => of(0)), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (count) => {
           this.verifiedCount.set(count);

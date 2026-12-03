@@ -426,8 +426,6 @@ export class ProcessInstanceService {
       `${this.baseUrl}/process-instance`,
       query,
       { params: { firstResult: firstResult.toString(), maxResults: cappedMax.toString() } }
-    ).pipe(
-      catchError(() => of([]))
     );
   }
 
@@ -441,8 +439,7 @@ export class ProcessInstanceService {
       `${this.baseUrl}/process-instance/count`,
       countQuery
     ).pipe(
-      map(res => res.count),
-      catchError(() => of(0))
+      map(res => res.count)
     );
   }
 
