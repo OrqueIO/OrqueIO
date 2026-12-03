@@ -20,7 +20,6 @@ import { RouterModule } from '@angular/router';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { faArrowUp } from '@fortawesome/free-solid-svg-icons';
 import { parseInstructionReports } from '../../services/migration-validation.utils';
-import { TranslatePipe } from '../../i18n/translate.pipe';
 import { getEventTriggerState } from '../event-trigger-rules';
 
 export const EXPAND_DIAGRAM_STATE_KEY = 'expandDiagram' as const;
