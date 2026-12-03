@@ -32,6 +32,7 @@
           [lockedState]="'unfinished'"
           [showStateNarrowing]="true"
           [initialPills]="filterCriteria()"
+          [syncNonEmptyInitialPills]="true"
           [excludedCriteria]="['processDefinition', 'startedAfter', 'startedBefore', 'withJobsRetrying']"
           [availableActivities]="availableActivities()"
           [showWithJobsRetrying]="false"

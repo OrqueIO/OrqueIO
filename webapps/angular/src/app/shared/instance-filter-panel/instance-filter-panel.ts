@@ -82,6 +82,7 @@ export class InstanceFilterPanelComponent implements OnInit, OnChanges {
   @Input() showWithJobsRetrying = true;
   @Input() availableActivities: BpmnElement[] = [];
   @Input() excludedCriteria: string[] = [];
+  @Input() syncNonEmptyInitialPills = false;
   @Output() criteriaChange = new EventEmitter<FilterPanelChange>();
 
   isCriterionAvailable(field: GlobalSearchField): boolean {
@@ -380,7 +381,7 @@ export class InstanceFilterPanelComponent implements OnInit, OnChanges {
         this.activePills = [];
         this.cancelCriterion();
         this.cdr.markForCheck();
-      } else if (pills.currentValue?.length > 0) {
+      } else if (this.syncNonEmptyInitialPills && pills.currentValue?.length > 0) {
         const newPills = pills.currentValue.map((p: MultiValueFilter) => ({ ...p, values: [...p.values] }));
         this.activePills = this.lockedState && this.lockedState !== 'finished'
           ? newPills.filter((p: MultiValueFilter) => p.field !== 'finishedAfter' && p.field !== 'finishedBefore')
