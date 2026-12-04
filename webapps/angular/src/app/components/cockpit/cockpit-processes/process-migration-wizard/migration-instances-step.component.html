@@ -139,10 +139,10 @@
   <app-pagination
     *ngIf="!loading() && !error() && instances().length > 0"
     [current]="currentPage()"
-    [size]="pageSize"
+    [size]="pageSize()"
     [total]="totalCount()"
     [showSizeSelector]="true"
-    [availableSizes]="[10, 25, 50, 100]"
+    [availableSizes]="pageSizes"
     (pageChange)="onPaginationChange($event)">
   </app-pagination>
 

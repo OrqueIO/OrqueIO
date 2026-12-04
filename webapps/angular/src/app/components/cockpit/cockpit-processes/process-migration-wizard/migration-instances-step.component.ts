@@ -41,7 +41,11 @@ export interface InstancesStepState {
   totalCount: number;
   label: string;
   filterCriteria?: MultiValueFilter[];
+  pageSize?: number;
 }
+
+export const INSTANCES_PAGE_SIZES: readonly number[] = [10, 25, 50, 100];
+export const DEFAULT_INSTANCES_PAGE_SIZE = 10;
 
 
 @Component({
@@ -126,7 +130,9 @@ export class MigrationInstancesStepComponent implements OnDestroy {
   readonly availableActivities = signal<BpmnElement[]>([]);
 
   readonly currentPage = signal(1);
-  readonly pageSize = 10;
+  readonly pageSizes: number[] = [...INSTANCES_PAGE_SIZES];
+  readonly pageSize = signal(DEFAULT_INSTANCES_PAGE_SIZE);
+  private pageSizeRestored = false;
 
   readonly Math = Math;
 
@@ -172,13 +178,15 @@ export class MigrationInstancesStepComponent implements OnDestroy {
           this.sourceDefinitionId()
         );
 
-        const firstResult = (this.currentPage() - 1) * this.pageSize;
+        this.restorePageSizeOnce();
+        const pageSize = this.pageSize();
+        const firstResult = (this.currentPage() - 1) * pageSize;
 
         return forkJoin({
           results: this.processInstanceService.queryRuntimeProcessInstances(
             runtimeQuery,
             firstResult,
-            this.pageSize
+            pageSize
           ),
           count: this.processInstanceService.queryRuntimeProcessInstancesCount(
             runtimeQuery
@@ -296,12 +304,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
       if (state && !this.restorationApplied() && instances.length > 0) {
         if (state.mode === 'instance' && state.processInstanceIds && state.processInstanceIds.length > 0) {
           untracked(() => {
-            const instanceIds = new Set(instances.map(i => i.id));
-            const validIds = state.processInstanceIds!.filter(id => instanceIds.has(id));
-
-            if (validIds.length > 0) {
-              this.selectedIds.set(new Set(validIds));
-            }
+            // The whole selection is restored, including instances selected on other pages
+            this.selectedIds.set(new Set(state.processInstanceIds));
 
             this.restorationApplied.set(true);
           });
@@ -362,10 +366,23 @@ export class MigrationInstancesStepComponent implements OnDestroy {
   }
 
   onPaginationChange(event: PageChangeEvent): void {
-    this.currentPage.set(event.current);
-    if (event.size !== this.pageSize) {
+    if (event.size !== this.pageSize() && INSTANCES_PAGE_SIZES.includes(event.size)) {
+      // New page size: back to page 1; the selection, the filter and the mode are kept
+      this.pageSize.set(event.size);
+      this.currentPage.set(1);
+    } else {
+      this.currentPage.set(event.current);
     }
     this.loadInstances$.next();
+  }
+
+  private restorePageSizeOnce(): void {
+    if (this.pageSizeRestored) return;
+    this.pageSizeRestored = true;
+    const size = this.initialState()?.pageSize;
+    if (size !== undefined && INSTANCES_PAGE_SIZES.includes(size)) {
+      this.pageSize.set(size);
+    }
   }
 
 
@@ -431,7 +448,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
         label: this.translateService.instant('migration.instances.selectedLabel', {
           count: totalCount.toString()
         }),
-        filterCriteria: this.filterCriteria()
+        filterCriteria: this.filterCriteria(),
+        pageSize: this.pageSize()
       };
     } else {
       state = {
@@ -441,7 +459,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
         label: this.translateService.instant('migration.instances.selectedLabel', {
           count: selectedCount.toString()
         }),
-        filterCriteria: this.filterCriteria()
+        filterCriteria: this.filterCriteria(),
+        pageSize: this.pageSize()
       };
     }
 
@@ -474,7 +493,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
         label: this.translateService.instant('migration.instances.selectedLabel', {
           count: totalCount.toString()
         }),
-        filterCriteria: this.filterCriteria()
+        filterCriteria: this.filterCriteria(),
+        pageSize: this.pageSize()
       };
     } else {
       state = {
@@ -484,7 +504,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
         label: this.translateService.instant('migration.instances.selectedLabel', {
           count: selectedCount.toString()
         }),
-        filterCriteria: this.filterCriteria()
+        filterCriteria: this.filterCriteria(),
+        pageSize: this.pageSize()
       };
     }
 
