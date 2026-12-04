@@ -18,7 +18,10 @@ package io.orqueio.bpm.webapp.impl.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.Assert.fail;
+import static org.mockito.Mockito.atMost;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayOutputStream;
@@ -29,7 +32,9 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.servlet.FilterChain;
 import javax.servlet.ServletContext;
+import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import io.orqueio.bpm.cockpit.Cockpit;
@@ -38,6 +43,7 @@ import io.orqueio.bpm.engine.ProcessEngine;
 import io.orqueio.bpm.engine.rest.spi.ProcessEngineProvider;
 import io.orqueio.bpm.webapp.impl.IllegalWebAppConfigurationException;
 import org.junit.After;
+import org.mockito.ArgumentCaptor;
 import org.junit.Test;
 
 /**
@@ -202,6 +208,122 @@ public class EnginesFilterTest {
     filter.serveAngularIndex(applicationPath, contextPath, response, mock(ServletContext.class));
     writer.flush();
     return baos.toString("UTF-8");
+  }
+
+  // --- Routing of /app/* requests (shared links, F5 on any page) ---
+
+  @Test
+  public void testSharedMigrationLinkServesIndexWithContextPath() throws Exception {
+    RoutingResult result = route("/orqueio",
+        "/orqueio/app/cockpit/processes/migration");
+
+    assertThat(result.redirect).isNull();
+    assertThat(result.passedThrough).isFalse();
+    assertThat(result.body).contains("<base href=\"/orqueio/app/\">");
+  }
+
+  @Test
+  public void testEveryCockpitRouteServesIndex() throws Exception {
+    String[] cockpitRoutes = {
+        "/app/cockpit/",
+        "/app/cockpit/processes/definitions",
+        "/app/cockpit/processes/search",
+        "/app/cockpit/processes/migration",
+        "/app/cockpit/processes/invoice/instances",
+        "/app/cockpit/processes/invoice/definition",
+        "/app/cockpit/processes/instance/7d1c9b2e-0f1a-11ef-9a4b-0242ac120002",
+        "/app/cockpit/decisions",
+        "/app/cockpit/decisions/dish:1:abc",
+        "/app/cockpit/decision-instance/7d1c9b2e-0f1a-11ef-9a4b-0242ac120002",
+        "/app/cockpit/drd/dinnerDecisions:1:abc",
+        "/app/cockpit/tasks",
+        "/app/cockpit/batch",
+        "/app/cockpit/batch/operations",
+        "/app/cockpit/deployments"
+    };
+    for (String route : cockpitRoutes) {
+      RoutingResult result = route("", route);
+      assertThat(result.redirect).as(route).isNull();
+      assertThat(result.passedThrough).as(route).isFalse();
+      assertThat(result.body).as(route).contains("<base href=\"/app/\">");
+    }
+  }
+
+  @Test
+  public void testTasklistFilterAndTaskRouteServesIndex() throws Exception {
+    RoutingResult result = route("", "/app/tasklist/0a1b2c3d-4e5f-6789-abcd-ef0123456789/task-42");
+
+    assertThat(result.redirect).isNull();
+    assertThat(result.body).contains("<base href=\"/app/\">");
+  }
+
+  @Test
+  public void testLegacyEngineUrlIsStillRedirected() throws Exception {
+    assertThat(route("/orqueio", "/orqueio/app/cockpit/default/").redirect)
+        .isEqualTo("/orqueio/app/cockpit/");
+    assertThat(route("", "/app/tasklist/default/").redirect).isEqualTo("/app/tasklist/");
+    assertThat(route("", "/app/welcome/default/").redirect).isEqualTo("/app/");
+  }
+
+  @Test
+  public void testStaticAssetsAndApiArePassedThrough() throws Exception {
+    assertThat(route("", "/app/main-ABC123.js").passedThrough).isTrue();
+    assertThat(route("", "/app/assets/i18n/en.json").passedThrough).isTrue();
+    assertThat(route("", "/api/engine/engine/default/process-definition").passedThrough).isTrue();
+  }
+
+  private static class RoutingResult {
+    String redirect;
+    boolean passedThrough;
+    String body = "";
+  }
+
+  private RoutingResult route(String contextPath, String requestUri) throws Exception {
+    Cockpit.setCockpitRuntimeDelegate(new DefaultCockpitRuntimeDelegate() {
+      protected ProcessEngineProvider loadProcessEngineProvider() {
+        return null;
+      }
+      public Set<String> getProcessEngineNames() {
+        return Collections.singleton("default");
+      }
+      public ProcessEngine getDefaultProcessEngine() {
+        return null;
+      }
+    });
+
+    ProcessEnginesFilter filter = new ProcessEnginesFilter() {
+      @Override
+      protected String getDefaultEngineName() { return "default"; }
+      @Override
+      protected void setWebappInTelemetry(String engineName, String appName,
+          ServletContext servletContext) { /* no-op in unit tests */ }
+      @Override
+      protected String getWebResourceContents(String name) throws IOException {
+        return "<!doctype html><html><head><base href=\"/\"></head><body></body></html>";
+      }
+    };
+
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    when(request.getContextPath()).thenReturn(contextPath);
+    when(request.getRequestURI()).thenReturn(requestUri);
+    when(request.getServletContext()).thenReturn(mock(ServletContext.class));
+
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    PrintWriter writer = new PrintWriter(baos);
+    HttpServletResponse response = mock(HttpServletResponse.class);
+    when(response.getWriter()).thenReturn(writer);
+    FilterChain chain = mock(FilterChain.class);
+
+    RoutingResult result = new RoutingResult();
+    filter.applyFilter(request, response, chain);
+    writer.flush();
+    result.body = baos.toString("UTF-8");
+
+    ArgumentCaptor<String> redirect = ArgumentCaptor.forClass(String.class);
+    verify(response, atMost(1)).sendRedirect(redirect.capture());
+    result.redirect = redirect.getAllValues().isEmpty() ? null : redirect.getValue();
+    result.passedThrough = !mockingDetails(chain).getInvocations().isEmpty();
+    return result;
   }
 
   @After

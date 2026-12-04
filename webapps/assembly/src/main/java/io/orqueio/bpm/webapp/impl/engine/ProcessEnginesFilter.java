@@ -79,7 +79,7 @@ public class ProcessEnginesFilter extends AbstractTemplateFilter {
   // These are the sub-routes within each app module
   private static final Set<String> ANGULAR_ROUTES = Set.of(
     // Cockpit routes
-    "processes", "decisions", "decision-instance", "tasks", "batch", "deployments",
+    "processes", "decisions", "decision-instance", "drd", "tasks", "batch", "deployments",
     // Admin routes
     "users", "groups", "tenants", "authorizations", "system",
     // Common routes
@@ -128,11 +128,13 @@ public class ProcessEnginesFilter extends AbstractTemplateFilter {
       String engineName = legacyMatcher.group(2);
       String rest = legacyMatcher.group(3);
 
-      // If there's an engine name (like "default"), it's a legacy URL
-      // But skip if it's a known Angular route (not a legacy engine name)
+      // If the segment is the name of a process engine (like "default"), it's a legacy URL.
+      // Any other segment is an Angular route (e.g. /app/cockpit/drd/{id},
+      // /app/tasklist/{filterId}/{taskId}) and must reach the SPA fallback unchanged.
       if (engineName != null && !engineName.isEmpty()
           && !isStaticAsset(engineName)
-          && !isAngularRoute(engineName)) {
+          && !isAngularRoute(engineName)
+          && isProcessEngineName(engineName)) {
         String redirectPath = buildAngularRedirectPath(appName, rest, contextPath, applicationPath);
         response.sendRedirect(redirectPath);
         return;
@@ -188,6 +190,15 @@ public class ProcessEnginesFilter extends AbstractTemplateFilter {
    */
   protected boolean isAngularRoute(String value) {
     return ANGULAR_ROUTES.contains(value);
+  }
+
+  /**
+   * Checks if the given string is the name of a process engine known to the webapp,
+   * i.e. the engine segment of a legacy AngularJS URL (/app/{appName}/{engineName}/...).
+   */
+  protected boolean isProcessEngineName(String value) {
+    Set<String> processEngineNames = Cockpit.getRuntimeDelegate().getProcessEngineNames();
+    return processEngineNames != null && processEngineNames.contains(value);
   }
 
   /**
