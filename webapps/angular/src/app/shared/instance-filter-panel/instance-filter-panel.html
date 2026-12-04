@@ -9,7 +9,7 @@
       <div class="pill-wrapper" *ngFor="let pill of activePills; let i = index">
         <div class="pill">
           <fa-icon [icon]="getPillIcon(pill)" class="pill-icon"></fa-icon>
-          <button class="pill-text-btn" (click)="startEditPill(i, $event)" type="button">
+          <button class="pill-text-btn" (click)="startEditPill(i, $event)" type="button" [title]="getPillLabel(pill)">
             {{ getPillLabel(pill) }}
           </button>
           <button class="pill-remove" (click)="removePill(i)" type="button">
@@ -62,7 +62,8 @@
                 </span>
               </button>
 
-              <button *ngIf="showExtendedCriteria" class="criteria-option" (click)="selectCriteriaType('superProcessInstanceId')" type="button" role="menuitem">
+              <button *ngIf="showExtendedCriteria" class="criteria-option" (click)="selectCriteriaType('superProcessInstanceId')" type="button" role="menuitem"
+                      [title]="'cockpit.processes.globalSearch.desc.superProcessInstanceId' | translate">
                 <span class="criteria-icon-wrap criteria-icon-wrap--purple">
                   <fa-icon [icon]="faLevelUpAlt"></fa-icon>
                 </span>
@@ -72,7 +73,8 @@
                 </span>
               </button>
 
-              <button *ngIf="showExtendedCriteria" class="criteria-option" (click)="selectCriteriaType('subProcessInstanceId')" type="button" role="menuitem">
+              <button *ngIf="showExtendedCriteria" class="criteria-option" (click)="selectCriteriaType('subProcessInstanceId')" type="button" role="menuitem"
+                      [title]="'cockpit.processes.globalSearch.desc.subProcessInstanceId' | translate">
                 <span class="criteria-icon-wrap criteria-icon-wrap--sky">
                   <fa-icon [icon]="faLevelDownAlt"></fa-icon>
                 </span>
@@ -505,7 +507,7 @@
 
   <!-- Business Key / Instance ID / Decision Instance ID / Process Instance ID / Type (non-batch) -->
   <div class="editor-popover-body"
-       *ngIf="(activeEditorType === 'businessKey' || activeEditorType === 'instanceId' || activeEditorType === 'decisionInstanceId' || activeEditorType === 'processInstanceId') || (activeEditorType === 'type' && criteriaSet !== 'batch')"
+       *ngIf="((activeEditorType === 'businessKey' || activeEditorType === 'instanceId' || activeEditorType === 'decisionInstanceId' || activeEditorType === 'processInstanceId') || (activeEditorType === 'type' && criteriaSet !== 'batch')) && !isSingleValue(activeEditorType)"
        (keydown.enter)="confirmCriterion()">
     <app-multi-value-chip-input
       [(values)]="pendingValues"
@@ -514,6 +516,19 @@
       (emptyEnter)="confirmCriterion()"
       (keydown.enter)="$event.stopPropagation()">
     </app-multi-value-chip-input>
+  </div>
+
+  <!-- Same criteria when the host accepts one value only (singleValueCriteria) -->
+  <div class="editor-popover-body"
+       *ngIf="(activeEditorType === 'businessKey' || activeEditorType === 'instanceId') && isSingleValue(activeEditorType)"
+       (keydown.enter)="confirmCriterion()">
+    <input type="text"
+           class="editor-input"
+           data-testid="single-value-input"
+           [value]="pendingValues.at(0) ?? ''"
+           (input)="onSingleValueInput($event)"
+           [placeholder]="'cockpit.processes.globalSearch.valuePlaceholder' | translate"
+           autofocus />
   </div>
 
   <!-- Batch ID (single value text input) -->
@@ -881,7 +896,7 @@
   </div>
 
   <div class="chip-input-hint-block"
-       *ngIf="activeEditorType === 'businessKey' || activeEditorType === 'instanceId' || activeEditorType === 'decisionInstanceId' || activeEditorType === 'processInstanceId'">
+       *ngIf="(activeEditorType === 'businessKey' || activeEditorType === 'instanceId' || activeEditorType === 'decisionInstanceId' || activeEditorType === 'processInstanceId') && !isSingleValue(activeEditorType)">
     <p class="chip-hint-main">{{ 'cockpit.processes.globalSearch.chipInputHint' | translate }}</p>
     <p class="chip-hint-tip">{{ 'cockpit.processes.globalSearch.chipInputHintTip' | translate }}</p>
   </div>

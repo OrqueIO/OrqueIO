@@ -817,3 +817,9 @@ app-pagination {
   outline: 2px solid #3b82f6; /* Blue focus ring */
   outline-offset: 2px;
 }
+/* "Showing 0 of 0" when no instance matches (the pagination is hidden then) */
+.empty-summary {
+  padding: 12px 16px 0;
+  font-size: 13px;
+  color: var(--text-muted, #64748b);
+}

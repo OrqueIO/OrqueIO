@@ -83,6 +83,9 @@ export class InstanceFilterPanelComponent implements OnInit, OnChanges {
   @Input() availableActivities: BpmnElement[] = [];
   @Input() excludedCriteria: string[] = [];
   @Input() syncNonEmptyInitialPills = false;
+  @Input() initialVariableNamesIgnoreCase = false;
+  @Input() initialVariableValuesIgnoreCase = false;
+  @Input() singleValueCriteria: readonly string[] = [];
   @Output() criteriaChange = new EventEmitter<FilterPanelChange>();
 
   isCriterionAvailable(field: GlobalSearchField): boolean {
@@ -287,7 +290,18 @@ export class InstanceFilterPanelComponent implements OnInit, OnChanges {
     if (changed) this.cdr.markForCheck();
   }
 
+  isSingleValue(field: string | null): boolean {
+    return field !== null && this.singleValueCriteria.includes(field);
+  }
+
+  onSingleValueInput(event: Event): void {
+    const value = (event.target as HTMLInputElement).value.trim();
+    this.pendingValues = value ? [value] : [];
+  }
+
   ngOnInit(): void {
+    this.variableNamesIgnoreCase = this.initialVariableNamesIgnoreCase;
+    this.variableValuesIgnoreCase = this.initialVariableValuesIgnoreCase;
     if (this.initialPills.length > 0) {
       const pills = this.initialPills.map(p => ({ ...p, values: [...p.values] }));
       this.activePills = this.lockedState && this.lockedState !== 'finished'
@@ -375,6 +389,16 @@ export class InstanceFilterPanelComponent implements OnInit, OnChanges {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
+    const namesIgnoreCase = changes['initialVariableNamesIgnoreCase'];
+    if (namesIgnoreCase && !namesIgnoreCase.firstChange) {
+      this.variableNamesIgnoreCase = namesIgnoreCase.currentValue === true;
+      this.cdr.markForCheck();
+    }
+    const valuesIgnoreCase = changes['initialVariableValuesIgnoreCase'];
+    if (valuesIgnoreCase && !valuesIgnoreCase.firstChange) {
+      this.variableValuesIgnoreCase = valuesIgnoreCase.currentValue === true;
+      this.cdr.markForCheck();
+    }
     const pills = changes['initialPills'];
     if (pills && !pills.firstChange) {
       if (pills.currentValue?.length === 0) {
