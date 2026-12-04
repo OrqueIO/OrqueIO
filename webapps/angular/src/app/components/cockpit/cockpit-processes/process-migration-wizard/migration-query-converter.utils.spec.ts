@@ -85,6 +85,30 @@ describe('migration-query-converter.utils', () => {
       expect(result.suspended).toBeUndefined();
     });
 
+    it('should convert the "Active instances" pill (stateActive) to active=true', () => {
+      const result = buildRuntimeProcessInstanceQuery([{ field: 'stateActive', values: [] }], SOURCE_DEF_ID);
+
+      expect(result.active).toBe(true);
+      expect(result.suspended).toBeUndefined();
+    });
+
+    it('should convert the "Suspended instances" pill (stateSuspended) to suspended=true', () => {
+      const result = buildRuntimeProcessInstanceQuery([{ field: 'stateSuspended', values: [] }], SOURCE_DEF_ID);
+
+      expect(result.suspended).toBe(true);
+      expect(result.active).toBeUndefined();
+    });
+
+    it('should send no state when both stateActive and stateSuspended pills are present', () => {
+      const result = buildRuntimeProcessInstanceQuery(
+        [{ field: 'stateActive', values: [] }, { field: 'stateSuspended', values: [] }],
+        SOURCE_DEF_ID
+      );
+
+      expect(result.active).toBeUndefined();
+      expect(result.suspended).toBeUndefined();
+    });
+
     it('should convert withIncidents criterion', () => {
       const criteria: MultiValueFilter[] = [{
         field: 'withIncidents',

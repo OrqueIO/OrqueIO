@@ -26,7 +26,9 @@ import { BatchWizardStepperComponent, WizardStep } from '../../cockpit-batch/bat
 import { BpmnViewerComponent, ActivityBadge } from '../../../../shared/bpmn-viewer/bpmn-viewer';
 import { MigrationArrowsComponent, RouteParams } from './migration-arrows.component';
 import { MigrationVariablesStepComponent } from './migration-variables-step.component';
-import { MigrationInstancesStepComponent, InstancesStepState, MigrationWizardSnapshot } from './migration-instances-step.component';
+import {
+  MigrationInstancesStepComponent, InstancesStepState, SHARED_LINK_PARAM, SHARED_LINK_VALUE
+} from './migration-instances-step.component';
 import { MigrationVariableModalComponent } from './migration-variable-modal.component';
 import { MigrationConfirmStepComponent, MigrationExecutionResult as ConfirmResult, MigrationExecutionPayload, ConfirmStepState } from './migration-confirm-step.component';
 import { MigrationResultsStepComponent } from './migration-results-step.component';
@@ -66,6 +68,9 @@ interface MigratePermissionState {
 }
 
 const ENABLE_CONNECTION_EDITOR_SPIKE = false;
+
+/** localStorage key prefix of the wizard snapshots written by older versions of "Copy filter link". */
+const LEGACY_LINK_SNAPSHOT_PREFIX = 'migration-wizard-link:';
 
 @Component({
   selector: 'app-process-migration-wizard',
@@ -128,9 +133,10 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   loadingState = signal<LoadingState>('loading');
   errorMessage = signal<string | null>(null);
 
-  linkRestoreId = signal<string | null>(null);
   linkSourceDefId = signal<string | null>(null);
   linkTargetDefId = signal<string | null>(null);
+  /** True when the URL is a link copied by "Copy filter link" (?shared=1). */
+  linkShared = signal(false);
   linkFilterCriteria = signal<MultiValueFilter[] | null>(null);
   linkVnIgnoreCase = signal(false);
   linkVvIgnoreCase = signal(false);
@@ -595,6 +601,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.navMenuService.setMenuItems(COCKPIT_MENU_ITEMS, COCKPIT_MORE_MENU_ITEMS);
 
     this.loadFilterFromUrl();
+    this.purgeLegacyLinkSnapshots();
 
     this.loadProcessDefinitions();
 
@@ -739,11 +746,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     try {
       const params = this.route.snapshot.queryParams;
 
-      const restoreParam = params['restore'];
-      if (restoreParam && typeof restoreParam === 'string') {
-        this.linkRestoreId.set(restoreParam);
-      }
-
       const sourceParam = params['source'];
       const targetParam = params['target'];
       if (sourceParam && typeof sourceParam === 'string') {
@@ -764,6 +766,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
       this.linkVnIgnoreCase.set(params['vnIgnoreCase'] === 'true');
       this.linkVvIgnoreCase.set(params['vvIgnoreCase'] === 'true');
+      this.linkShared.set(params[SHARED_LINK_PARAM] === SHARED_LINK_VALUE);
 
       const fromParam = params['from'];
       if (fromParam === 'process' || fromParam === 'instance') {
@@ -775,6 +778,21 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       }
     } catch (error) {
       console.warn('Failed to parse URL params, ignoring:', error);
+    }
+  }
+
+
+  private purgeLegacyLinkSnapshots(): void {
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith(LEGACY_LINK_SNAPSHOT_PREFIX)) {
+          keys.push(key);
+        }
+      }
+      keys.forEach(key => localStorage.removeItem(key));
+    } catch {
     }
   }
 
@@ -806,15 +824,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const restoreId = this.linkRestoreId();
-
-    if (restoreId) {
-      const restored = this.applySnapshotRestore(restoreId);
-      if (restored) {
-        return;
-      }
-    }
-
     const sourceDefId = this.linkSourceDefId();
     const targetDefId = this.linkTargetDefId();
 
@@ -822,7 +831,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.showFallbackBanner.set(true);
+    this.showFallbackBanner.set(this.linkShared());
 
     const allDefs = this.allDefinitions();
 
@@ -1010,155 +1019,6 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     return isSequential === 'true' ? 'sequential' : 'parallel';
   }
 
-  /**
-   * @param snapshotId
-   * @returns
-   */
-  private applySnapshotRestore(snapshotId: string): boolean {
-    try {
-      const snapshot = this.loadSnapshot(snapshotId);
-      if (!snapshot) {
-        return false;
-      }
-
-      const allDefs = this.allDefinitions();
-
-      const sourceDef = allDefs.find(d => d.id === snapshot.sourceDefinitionId);
-      if (!sourceDef) {
-        console.warn('Snapshot source definition no longer exists:', snapshot.sourceDefinitionId);
-        return false;
-      }
-
-      const targetDef = allDefs.find(d => d.id === snapshot.targetDefinitionId);
-      if (!targetDef) {
-        console.warn('Snapshot target definition no longer exists:', snapshot.targetDefinitionId);
-        return false;
-      }
-
-      this.sourceKey.set(sourceDef.key);
-      this.sourceVersion.set(sourceDef.version);
-      this.sourceDefinitionId.set(sourceDef.id);
-
-      this.targetKey.set(targetDef.key);
-      this.targetVersion.set(targetDef.version);
-      this.targetDefinitionId.set(targetDef.id);
-
-      this.editableInstructions.set(snapshot.instructions);
-      this.variables.set(snapshot.variables);
-
-      this.linkFilterCriteria.set(snapshot.filterCriteria);
-      this.linkVnIgnoreCase.set(snapshot.vnIgnoreCase);
-      this.linkVvIgnoreCase.set(snapshot.vvIgnoreCase);
-
-      const planValid = this.validateRestoredPlan(snapshot);
-      if (!planValid) {
-        console.warn('Snapshot validation failed - plan no longer valid');
-        return false;
-      }
-
-      this.currentStep.set(3);
-      this.cdr.markForCheck();
-
-      const currentParams = { ...this.route.snapshot.queryParams };
-      delete currentParams['restore'];
-      this.router.navigate([], {
-        relativeTo: this.route,
-        queryParams: currentParams,
-        replaceUrl: true
-      });
-
-      return true;
-    } catch (error) {
-      console.warn('Failed to restore snapshot:', error);
-      return false;
-    }
-  }
-
-
-  private loadSnapshot(snapshotId: string): MigrationWizardSnapshot | null {
-    try {
-      const key = 'migration-wizard-link:' + snapshotId;
-      const data = localStorage.getItem(key);
-      if (!data) {
-        return null;
-      }
-
-      const snapshot = JSON.parse(data) as MigrationWizardSnapshot;
-
-      this.cleanupSnapshots();
-
-      const createdAt = new Date(snapshot.createdAt).getTime();
-      const now = Date.now();
-      if (now - createdAt > 24 * 60 * 60 * 1000) {
-        localStorage.removeItem(key);
-        return null;
-      }
-
-      if (!this.validateSnapshotSchema(snapshot)) {
-        localStorage.removeItem(key);
-        return null;
-      }
-
-      return snapshot;
-    } catch (error) {
-      console.warn('Failed to load snapshot:', error);
-      return null;
-    }
-  }
-
-  private validateSnapshotSchema(snapshot: any): snapshot is MigrationWizardSnapshot {
-    return snapshot &&
-      typeof snapshot.sourceDefinitionId === 'string' &&
-      typeof snapshot.targetDefinitionId === 'string' &&
-      Array.isArray(snapshot.instructions) &&
-      Array.isArray(snapshot.variables) &&
-      Array.isArray(snapshot.filterCriteria) &&
-      typeof snapshot.vnIgnoreCase === 'boolean' &&
-      typeof snapshot.vvIgnoreCase === 'boolean' &&
-      (snapshot.mode === 'instance' || snapshot.mode === 'query') &&
-      typeof snapshot.createdAt === 'string';
-  }
-
-
-  private cleanupSnapshots(): void {
-    try {
-      const now = Date.now();
-      const prefix = 'migration-wizard-link:';
-      const snapshots: { key: string; createdAt: number }[] = [];
-
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key?.startsWith(prefix)) {
-          try {
-            const data = JSON.parse(localStorage.getItem(key)!);
-            const createdAt = new Date(data.createdAt).getTime();
-
-            if (now - createdAt > 24 * 60 * 60 * 1000) {
-              localStorage.removeItem(key);
-            } else {
-              snapshots.push({ key, createdAt });
-            }
-          } catch {
-            localStorage.removeItem(key);
-          }
-        }
-      }
-
-      if (snapshots.length > 10) {
-        snapshots.sort((a, b) => b.createdAt - a.createdAt);
-        for (let i = 10; i < snapshots.length; i++) {
-          localStorage.removeItem(snapshots[i].key);
-        }
-      }
-    } catch (error) {
-      console.warn('Failed to cleanup snapshots:', error);
-    }
-  }
-
-
-  private validateRestoredPlan(snapshot: MigrationWizardSnapshot): boolean {
-    return true;
-  }
 
   private resetDerivedState(): void {
     this.mappingMode.set(false);
@@ -2022,9 +1882,9 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.linkFilterCriteria.set(null);
     this.linkVnIgnoreCase.set(false);
     this.linkVvIgnoreCase.set(false);
-    this.linkRestoreId.set(null);
     this.linkSourceDefId.set(null);
     this.linkTargetDefId.set(null);
+    this.linkShared.set(false);
 
     this.executionResult.set({ kind: 'running' });
     this.executing.set(false);

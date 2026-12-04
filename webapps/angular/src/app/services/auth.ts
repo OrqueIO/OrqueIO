@@ -1,4 +1,6 @@
 import { Injectable, Injector, inject } from '@angular/core';
+import { DOCUMENT, LocationStrategy } from '@angular/common';
+import { toSafeReturnUrl, DEFAULT_RETURN_URL } from '../utils/safe-return-url';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { BehaviorSubject, Observable, of, throwError, Subject } from 'rxjs';
 import { map, catchError, switchMap, tap, shareReplay, finalize, take } from 'rxjs/operators';
@@ -66,6 +68,8 @@ export class AuthService {
 
   private csrfService = inject(CsrfTokenService);
   private translateService = inject(TranslateService);
+  private document = inject(DOCUMENT);
+  private locationStrategy = inject(LocationStrategy);
 
   constructor(
     private http: HttpClient,
@@ -104,6 +108,9 @@ export class AuthService {
         if (type === 'logout' || type === 'session_expired') {
           // Clear local authentication state without making API call
           this.clearSessionMarker();
+          if (type === 'logout') {
+            this.clearReturnUrl();
+          }
           this.authenticationSubject.next(null);
           this.authCheckPending = null;
           this.authInitialized = false;
@@ -127,6 +134,9 @@ export class AuthService {
           const message = event.newValue ? JSON.parse(event.newValue) : null;
           if (message?.type === 'logout' || message?.type === 'session_expired') {
             this.clearSessionMarker();
+            if (message.type === 'logout') {
+              this.clearReturnUrl();
+            }
             this.authenticationSubject.next(null);
             this.authCheckPending = null;
             this.authInitialized = false;
@@ -238,6 +248,7 @@ export class AuthService {
       }),
       tap(() => {
         this.clearSessionMarker();
+        this.clearReturnUrl();
         this.updateAuthentication(null);
         this.emit('authentication.logout.success');
         // Notify other tabs about logout
@@ -461,9 +472,14 @@ export class AuthService {
    */
   saveReturnUrl(url?: string): void {
     const urlToSave = url || this.router.url;
-    if (urlToSave && urlToSave !== '/login' && !urlToSave.startsWith('/login?')) {
+    if (urlToSave && toSafeReturnUrl(urlToSave, this.appBaseUri()) === urlToSave
+        && urlToSave !== DEFAULT_RETURN_URL) {
       sessionStorage.setItem(this.RETURN_URL_KEY, urlToSave);
     }
+  }
+
+  private appBaseUri(): string {
+    return new URL(this.locationStrategy.getBaseHref() || '/', this.document.location.origin).href;
   }
 
   /**
@@ -473,7 +489,16 @@ export class AuthService {
   consumeReturnUrl(): string {
     const url = sessionStorage.getItem(this.RETURN_URL_KEY);
     sessionStorage.removeItem(this.RETURN_URL_KEY);
-    return url || '/';
+    return toSafeReturnUrl(url, this.appBaseUri());
+  }
+
+
+  clearReturnUrl(): void {
+    try {
+      sessionStorage.removeItem(this.RETURN_URL_KEY);
+    } catch {
+      // sessionStorage might be disabled
+    }
   }
 
   /**
@@ -486,6 +511,7 @@ export class AuthService {
 
   ssoLogout(): void {
     console.warn('ssoLogout() is deprecated - use smartLogout() instead');
+    this.clearReturnUrl();
     this.updateAuthentication(null);
     this.emit('authentication.logout.success');
     // Notify other tabs about logout
@@ -545,6 +571,7 @@ private getSsoLogoutUrl(): string {
     // Check if this is an SSO session
     if (this.isSsoSession()) {
       this.clearSessionMarker();
+      this.clearReturnUrl();
       this.updateAuthentication(null);
       this.emit('authentication.logout.success');
       this.broadcastAuthEvent('logout');

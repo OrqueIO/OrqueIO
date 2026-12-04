@@ -151,8 +151,7 @@ export class LoginComponent implements OnInit {
             this.status = 'DONE';
 
             // Navigate to the saved return URL or home
-            const returnUrl = this.authService.consumeReturnUrl();
-            this.router.navigate([returnUrl]);
+            this.router.navigateByUrl(this.authService.consumeReturnUrl());
           } else {
             // No authentication found - this shouldn't happen if SSO marker is set
             console.warn('OAuth2 callback: No authentication found despite SSO marker');
@@ -212,7 +211,7 @@ export class LoginComponent implements OnInit {
     this.authService.login(username, password).subscribe({
       next: () => {
         this.status = 'DONE';
-        this.router.navigate(['/']);
+        this.router.navigateByUrl(this.authService.consumeReturnUrl());
       },
       error: (error: string) => {
         this.status = 'INIT';

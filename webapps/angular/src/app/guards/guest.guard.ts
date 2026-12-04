@@ -16,7 +16,7 @@ export const guestGuard: CanActivateFn = () => {
   if (authService.currentAuthentication) {
     if (authService.hasReturnUrl()) {
       const returnUrl = authService.consumeReturnUrl();
-      return router.createUrlTree([returnUrl]);
+      return router.parseUrl(returnUrl);
     }
     return router.createUrlTree(['/']);
   }
@@ -31,7 +31,7 @@ export const guestGuard: CanActivateFn = () => {
         }
         if (authService.hasReturnUrl()) {
           const returnUrl = authService.consumeReturnUrl();
-          return router.createUrlTree([returnUrl]);
+          return router.parseUrl(returnUrl);
         }
         return router.createUrlTree(['/']);
       })

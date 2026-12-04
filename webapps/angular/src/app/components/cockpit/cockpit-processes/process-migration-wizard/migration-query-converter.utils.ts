@@ -33,6 +33,8 @@ const SUPPORTED_CRITERIA: ReadonlySet<string> = new Set([
   'instanceId',
   'businessKey',
   'state',
+  'stateActive',
+  'stateSuspended',
   'withIncidents',
   'incidentId',
   'incidentType',
@@ -84,6 +86,14 @@ export function buildRuntimeProcessInstanceQuery(
           hasActiveState = criterion.values.includes('ACTIVE');
           hasSuspendedState = criterion.values.includes('SUSPENDED');
         }
+        break;
+
+      case 'stateActive':
+        hasActiveState = true;
+        break;
+
+      case 'stateSuspended':
+        hasSuspendedState = true;
         break;
 
       case 'withIncidents':

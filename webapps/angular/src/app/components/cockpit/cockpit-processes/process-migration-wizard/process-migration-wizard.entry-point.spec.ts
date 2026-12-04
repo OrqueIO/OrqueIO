@@ -377,11 +377,12 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
         { field: 'processDefinition', values: ['OrderProcess'] },
         { field: 'state', values: ['active'] }
       ];
-      open({ source: 'pd1:1', target: 'pd1:3', criteria: JSON.stringify(criteria), vnIgnoreCase: 'true' });
+      open({ source: 'pd1:1', target: 'pd1:3', criteria: JSON.stringify(criteria), vnIgnoreCase: 'true', shared: '1' });
 
       expect(component.showFallbackBanner()).toBe(true);
-      expect(fixture.nativeElement.querySelector('.fallback-banner-message')?.textContent?.trim())
-        .toBe(en['migration.fallbackBanner.message']);
+      expect(fixture.nativeElement.querySelector('[data-testid="migration-shared-link-banner"]')?.textContent
+        ?.replace(/\s+/g, ' ').trim())
+        .toBe(`${en['migration.fallbackBanner.message']} ${en['migration.fallbackBanner.notIncluded']}`);
       expect(component.sourceDefinitionId()).toBe('pd1:1');
       expect(component.targetDefinitionId()).toBe('pd1:3');
       expect(component.linkFilterCriteria()).toEqual([{ field: 'businessKey', values: ['B-1'] }]);
@@ -393,7 +394,7 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
       expect(isAuthorized).not.toHaveBeenCalled();
     });
 
-    it('the shared link of step 3 (restore snapshot) works as before', () => {
+    it('a stored snapshot (restore=) is no longer used: the link state comes from the URL only', () => {
       localStorage.setItem('migration-wizard-link:snap-1', JSON.stringify({
         sourceDefinitionId: 'pd1:1',
         targetDefinitionId: 'pd1:2',
@@ -407,21 +408,23 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
       }));
       open({ restore: 'snap-1' });
 
-      expect(component.currentStep()).toBe(3);
-      expect(component.sourceDefinitionId()).toBe('pd1:1');
-      expect(component.targetDefinitionId()).toBe('pd1:2');
-      expect(component.editableInstructions()).toEqual([{ sourceActivityIds: ['a'], targetActivityIds: ['a'] }]);
-      expect(component.linkFilterCriteria()).toEqual([{ field: 'businessKey', values: ['B-2'] }]);
-      expect(component.linkVvIgnoreCase()).toBe(true);
-      expect(router.navigate).toHaveBeenCalledWith([], expect.objectContaining({ queryParams: {}, replaceUrl: true }));
+      expect(component.currentStep()).toBe(1);
+      expect(component.sourceDefinitionId()).toBeNull();
+      expect(component.targetDefinitionId()).toBeNull();
+      expect(component.editableInstructions()).toEqual([]);
+      expect(component.linkFilterCriteria()).toBeNull();
+      expect(component.showFallbackBanner()).toBe(false);
+      expect(router.navigate).not.toHaveBeenCalled();
       expect(query('migration-entry-banner')).toBeNull();
       expect(isAuthorized).not.toHaveBeenCalled();
     });
 
-    it('an unknown from value is ignored (behaves as the shared link)', () => {
+    it('an unknown from value is ignored: values restored, no entry banner, no shared-link banner', () => {
       open({ source: 'pd1:1', target: 'pd1:3', from: 'elsewhere' });
       expect(component.entryFrom()).toBeNull();
-      expect(component.showFallbackBanner()).toBe(true);
+      expect(component.sourceDefinitionId()).toBe('pd1:1');
+      expect(component.targetDefinitionId()).toBe('pd1:3');
+      expect(component.showFallbackBanner()).toBe(false);
       expect(query('migration-entry-banner')).toBeNull();
     });
   });
