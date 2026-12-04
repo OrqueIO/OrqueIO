@@ -5,7 +5,7 @@ import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../services/auth';
 
 const SILENT_ERROR_URLS = [
-  '/api/oauth2/setup-required', /
+  '/api/oauth2/setup-required',
   '/api/oauth2/providers',
   '/api/admin/setup/',
   '/management/health',
