@@ -1,4 +1,11 @@
-import type { MultiValueFilter } from '../../../../services/cockpit.service';
+import { parseVariableValue, type MultiValueFilter } from '../../../../services/cockpit.service';
+
+export interface VariableQueryParam {
+  name: string;
+  operator: string;
+  value: unknown;
+}
+
 
 export interface ProcessInstanceQueryDto {
   [key: string]: unknown;
@@ -12,48 +19,54 @@ export interface ProcessInstanceQueryDto {
   active?: boolean;
   suspended?: boolean;
   activityIdIn?: string[];
-  variables?: Array<{
-    name: string;
-    operator: string;
-    value: any;
-  }>;
-  superProcessInstanceId?: string;
-  subProcessInstanceId?: string;
-  sortBy?: string;
-  sortOrder?: string;
-  firstResult?: number;
-  maxResults?: number;
+  superProcessInstance?: string;
+  subProcessInstance?: string;
+  variables?: VariableQueryParam[];
+  variableNamesIgnoreCase?: boolean;
+  variableValuesIgnoreCase?: boolean;
+  orQueries?: OrQueryDto[];
 }
 
-/**
- * Whitelist of supported criteria fields for Runtime API.
- * Unknown fields are ignored (not sent to engine).
- */
-const SUPPORTED_CRITERIA: ReadonlySet<string> = new Set([
-  'instanceId',
-  'businessKey',
-  'state',
-  'stateActive',
-  'stateSuspended',
-  'withIncidents',
-  'incidentId',
-  'incidentType',
-  'incidentMessage',
-  'activityId',
-  'variable',
-  'variables',
-  'subProcessInstance',
-  'superProcessInstance'
-]);
+export interface OrQueryDto {
+  variables: VariableQueryParam[];
+  variableNamesIgnoreCase?: boolean;
+  variableValuesIgnoreCase?: boolean;
+}
 
-/**
- * @param criteria
- * @param
- * @return
- */
+export interface RuntimeQueryOptions {
+  variableNamesIgnoreCase?: boolean;
+  variableValuesIgnoreCase?: boolean;
+}
+
+
+export const RUNTIME_QUERY_PARAMETERS: Readonly<Record<string, string>> = {
+  instanceId: 'processInstanceIds',
+  businessKey: 'businessKeyLike',
+  stateActive: 'active',
+  stateSuspended: 'suspended',
+  state: 'active / suspended',
+  withIncidents: 'withIncident',
+  incidentId: 'incidentId',
+  incidentType: 'incidentType',
+  incidentMessage: 'incidentMessageLike',
+  activityId: 'activityIdIn',
+  superProcessInstanceId: 'superProcessInstance',
+  subProcessInstanceId: 'subProcessInstance',
+  superProcessInstance: 'superProcessInstance',
+  subProcessInstance: 'subProcessInstance',
+  variables: 'variables',
+  variable: 'variables'
+};
+
+function containsPattern(value: string): string {
+  return `%${value.replace(/[%_]/g, '\\$&')}%`;
+}
+
+
 export function buildRuntimeProcessInstanceQuery(
-  criteria: MultiValueFilter[],
-  sourceDefinitionId: string
+  criteria: readonly MultiValueFilter[],
+  sourceDefinitionId: string,
+  options: RuntimeQueryOptions = {}
 ): ProcessInstanceQueryDto {
   const query: ProcessInstanceQueryDto = {
     processDefinitionId: sourceDefinitionId
@@ -61,31 +74,44 @@ export function buildRuntimeProcessInstanceQuery(
 
   let hasActiveState = false;
   let hasSuspendedState = false;
+  const variableGroups = new Map<string, { name: string; operator: string; values: string[] }>();
+
+  const addVariable = (name: string | undefined, operator: string | undefined, values: readonly string[] | undefined) => {
+    const trimmed = (name ?? '').trim();
+    if (!trimmed || !values || values.length === 0) {
+      return;
+    }
+    const op = operator || 'eq';
+    const key = `${trimmed}::${op}`;
+    const group = variableGroups.get(key) ?? { name: trimmed, operator: op, values: [] };
+    for (const value of values) {
+      if (!group.values.includes(value)) {
+        group.values.push(value);
+      }
+    }
+    variableGroups.set(key, group);
+  };
 
   for (const criterion of criteria) {
-    if (!SUPPORTED_CRITERIA.has(criterion.field)) {
-      continue;
-    }
+    const values = criterion.values ?? [];
+    const first = values.find(v => v !== undefined && v !== null && String(v).trim() !== '');
 
     switch (criterion.field as string) {
       case 'instanceId':
-        if (criterion.values && criterion.values.length > 0) {
-          query.processInstanceIds = criterion.values;
+        if (values.length > 0) {
+          query.processInstanceIds = [...values];
         }
         break;
 
       case 'businessKey':
-        // Use LIKE with %value%
-        if (criterion.values && criterion.values.length > 0) {
-          query.businessKeyLike = `%${criterion.values[0]}%`;
+        if (first !== undefined) {
+          query.businessKeyLike = containsPattern(first);
         }
         break;
 
       case 'state':
-        if (criterion.values) {
-          hasActiveState = criterion.values.includes('ACTIVE');
-          hasSuspendedState = criterion.values.includes('SUSPENDED');
-        }
+        hasActiveState = hasActiveState || values.some(v => v.toLowerCase() === 'active');
+        hasSuspendedState = hasSuspendedState || values.some(v => v.toLowerCase() === 'suspended');
         break;
 
       case 'stateActive':
@@ -101,43 +127,38 @@ export function buildRuntimeProcessInstanceQuery(
         break;
 
       case 'incidentId':
-        if (criterion.values && criterion.values.length > 0) {
-          query.incidentId = criterion.values[0];
-        }
+        if (first !== undefined) query.incidentId = first;
         break;
 
       case 'incidentType':
-        if (criterion.values && criterion.values.length > 0) {
-          query.incidentType = criterion.values[0];
-        }
+        if (first !== undefined) query.incidentType = first;
         break;
 
       case 'incidentMessage':
-        if (criterion.values && criterion.values.length > 0) {
-          query.incidentMessageLike = `%${criterion.values[0]}%`;
-        }
+        if (first !== undefined) query.incidentMessageLike = containsPattern(first);
         break;
 
       case 'activityId':
-        if (criterion.values && criterion.values.length > 0) {
-          query.activityIdIn = criterion.values;
-        }
+        if (values.length > 0) query.activityIdIn = [...values];
         break;
 
-      case 'variable':
-      case 'variables':
-        handleVariableCriteria(query, criterion);
-        break;
-
-      case 'subProcessInstance':
-        if (criterion.values && criterion.values.length > 0) {
-          query.subProcessInstanceId = criterion.values[0];
-        }
-        break;
-
+      case 'superProcessInstanceId':
       case 'superProcessInstance':
-        if (criterion.values && criterion.values.length > 0) {
-          query.superProcessInstanceId = criterion.values[0];
+        if (first !== undefined) query.superProcessInstance = first;
+        break;
+
+      case 'subProcessInstanceId':
+      case 'subProcessInstance':
+        if (first !== undefined) query.subProcessInstance = first;
+        break;
+
+      case 'variables':
+      case 'variable':
+        for (const line of criterion.variableLines ?? []) {
+          addVariable(line.variableName, line.variableOperator, line.values);
+        }
+        if (criterion.variableName) {
+          addVariable(criterion.variableName, criterion.variableOperator, values);
         }
         break;
     }
@@ -149,26 +170,53 @@ export function buildRuntimeProcessInstanceQuery(
     query.suspended = true;
   }
 
+  const namesIgnoreCase = options.variableNamesIgnoreCase === true;
+  const valuesIgnoreCase = options.variableValuesIgnoreCase === true;
+  const toParam = (name: string, operator: string, raw: string): VariableQueryParam =>
+    ({ name, operator, value: parseVariableValue(raw, operator) });
+
+  const single: VariableQueryParam[] = [];
+  const orQueries: OrQueryDto[] = [];
+  let singleLike = false;
+  for (const group of variableGroups.values()) {
+    if (group.values.length === 1) {
+      single.push(toParam(group.name, group.operator, group.values[0]));
+      singleLike = singleLike || group.operator === 'like';
+    } else {
+      orQueries.push({
+        variables: group.values.map(v => toParam(group.name, group.operator, v)),
+        ...(namesIgnoreCase ? { variableNamesIgnoreCase: true } : {}),
+        ...(valuesIgnoreCase || group.operator === 'like' ? { variableValuesIgnoreCase: true } : {})
+      });
+    }
+  }
+
+  if (single.length > 0) {
+    query.variables = single;
+  }
+  if (orQueries.length > 0) {
+    query.orQueries = orQueries;
+  }
+  if (variableGroups.size > 0) {
+    if (namesIgnoreCase) query.variableNamesIgnoreCase = true;
+    if (valuesIgnoreCase || singleLike) query.variableValuesIgnoreCase = true;
+  }
+
   return query;
 }
 
 
-function handleVariableCriteria(query: ProcessInstanceQueryDto, criterion: MultiValueFilter): void {
-  if (!criterion.variableLines || criterion.variableLines.length === 0) {
-    return;
-  }
-
-  const existingVariables = query.variables || [];
-
-  for (const line of criterion.variableLines) {
-    const variableParam: { name: string; operator: string; value: any } = {
-      name: line.variableName,
-      operator: line.variableOperator,
-      value: line.values && line.values.length > 0 ? line.values[0] : ''
-    };
-
-    existingVariables.push(variableParam);
-  }
-
-  query.variables = existingVariables;
+export function firstBusinessKeyOnly(criteria: readonly MultiValueFilter[]): {
+  criteria: MultiValueFilter[];
+  dropped: string[];
+} {
+  const dropped: string[] = [];
+  const result = criteria.map(criterion => {
+    if (criterion.field !== 'businessKey' || criterion.values.length <= 1) {
+      return criterion;
+    }
+    dropped.push(...criterion.values.slice(1));
+    return { ...criterion, values: [criterion.values[0]] };
+  });
+  return { criteria: result, dropped };
 }

@@ -172,7 +172,8 @@ describe('migration-query-converter.utils', () => {
 
       const result = buildRuntimeProcessInstanceQuery(criteria, SOURCE_DEF_ID);
 
-      expect(result.subProcessInstanceId).toBe('sub-inst-123');
+      expect(result.subProcessInstance).toBe('sub-inst-123');
+      expect(result.subProcessInstanceId).toBeUndefined();
     });
 
     it('should convert superProcessInstance criterion', () => {
@@ -183,7 +184,23 @@ describe('migration-query-converter.utils', () => {
 
       const result = buildRuntimeProcessInstanceQuery(criteria, SOURCE_DEF_ID);
 
-      expect(result.superProcessInstanceId).toBe('super-inst-456');
+      expect(result.superProcessInstance).toBe('super-inst-456');
+      expect(result.superProcessInstanceId).toBeUndefined();
+    });
+
+    it('should convert the parent / sub instance criteria of the filter panel (…InstanceId)', () => {
+      const criteria: MultiValueFilter[] = [
+        { field: 'superProcessInstanceId', values: ['super-1'] },
+        { field: 'subProcessInstanceId', values: ['sub-1'] }
+      ];
+
+      const result = buildRuntimeProcessInstanceQuery(criteria, SOURCE_DEF_ID);
+
+      // Engine parameter names (ProcessInstanceQueryDto): ...Id would be silently ignored
+      expect(result.superProcessInstance).toBe('super-1');
+      expect(result.subProcessInstance).toBe('sub-1');
+      expect(result.superProcessInstanceId).toBeUndefined();
+      expect(result.subProcessInstanceId).toBeUndefined();
     });
 
     it('should ignore unknown criteria (whitelist)', () => {
@@ -307,7 +324,7 @@ describe('migration-query-converter.utils', () => {
       expect(result.variables).toContainEqual({
         name: 'priority',
         operator: 'gt',
-        value: '5'
+        value: 5
       });
     });
 
@@ -326,7 +343,7 @@ describe('migration-query-converter.utils', () => {
       expect(result.variables).toContainEqual({
         name: 'count',
         operator: 'lteq',
-        value: '10'
+        value: 10
       });
     });
 
@@ -362,7 +379,7 @@ describe('migration-query-converter.utils', () => {
       expect(result.withIncident).toBe(true);
       expect(result.incidentType).toBe('failedJob');
       expect(result.activityIdIn).toEqual(['Task_1']);
-      expect(result.superProcessInstanceId).toBe('super-123');
+      expect(result.superProcessInstance).toBe('super-123');
     });
   });
 });

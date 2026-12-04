@@ -17,8 +17,7 @@ import { MigrationPlanDto, MigrationPlanReportDto, MigrationInstructionDto } fro
 import { PlanVariable } from './migration-variables.utils';
 import { buildValidationPayload } from './migration-engine-validation.utils';
 import { InstancesStepState } from './migration-instances-step.component';
-import { buildRuntimeProcessInstanceQuery } from './migration-query-converter.utils';
-import { MultiValueFilter } from '../../../../services/cockpit.service';
+import { buildRuntimeProcessInstanceQuery, type ProcessInstanceQueryDto } from './migration-query-converter.utils';
 import { PermissionService } from '../../../../services/permission.service';
 import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 
@@ -157,7 +156,7 @@ export class MigrationConfirmStepComponent {
 
       untracked(() => {
         if (state.mode === 'query') {
-          this.verifyCount(state.filterCriteria || [], plan.sourceProcessDefinitionId);
+          this.verifyCount(this.instanceQuery(state, plan.sourceProcessDefinitionId));
         }
       });
     });
@@ -346,11 +345,18 @@ export class MigrationConfirmStepComponent {
     if (state.mode === 'instance') {
       payload.processInstanceIds = state.processInstanceIds;
     } else {
-      const criteria = state.filterCriteria || [];
-      payload.processInstanceQuery = buildRuntimeProcessInstanceQuery(criteria, plan.sourceProcessDefinitionId);
+      payload.processInstanceQuery = this.instanceQuery(state, plan.sourceProcessDefinitionId);
     }
 
     return payload;
+  }
+
+
+  private instanceQuery(state: InstancesStepState, sourceDefinitionId: string): ProcessInstanceQueryDto {
+    return buildRuntimeProcessInstanceQuery(state.filterCriteria || [], sourceDefinitionId, {
+      variableNamesIgnoreCase: state.vnIgnoreCase === true,
+      variableValuesIgnoreCase: state.vvIgnoreCase === true
+    });
   }
 
   private parseActivityNames(sourceXml: string, targetXml: string): void {
@@ -394,11 +400,9 @@ export class MigrationConfirmStepComponent {
     return map;
   }
 
-  private verifyCount(criteria: MultiValueFilter[], sourceDefinitionId: string): void {
+  private verifyCount(query: ProcessInstanceQueryDto): void {
     this.countVerifying.set(true);
     this.verifiedCount.set(null);
-
-    const query = buildRuntimeProcessInstanceQuery(criteria, sourceDefinitionId);
 
     this.processInstanceService.queryRuntimeProcessInstancesCount(query)
       .pipe(catchError(() => of(0)), takeUntilDestroyed(this.destroyRef))
