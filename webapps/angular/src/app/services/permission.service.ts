@@ -161,6 +161,42 @@ export class PermissionService implements OnDestroy {
   }
 
   /**
+   * Same check and same cache as isAuthorized, but a failed check is not reported as a denial:
+   * emits true / false from the engine answer, or null when the engine could not be asked
+   * (no session, network or server error). Only engine answers are cached.
+   */
+  checkAuthorization(permission: string, resource: ResourceType | string, resourceId?: string): Observable<boolean | null> {
+    if (!this.authService.currentAuthentication) {
+      return of(null);
+    }
+
+    const resourceType = this.resolveResourceType(resource);
+    const resourceName = this.getResourceName(resourceType);
+    const resolvedResourceId = resourceId || '*';
+    const cacheKey = this.buildCacheKey(permission, resourceType, resolvedResourceId);
+
+    const cached = this.getCachedResult(cacheKey);
+    if (cached !== null) {
+      return of(cached);
+    }
+
+    const params = new HttpParams()
+      .set('permissionName', permission)
+      .set('resourceName', resourceName)
+      .set('resourceType', resourceType.toString())
+      .set('resourceId', resolvedResourceId);
+
+    return this.http.get<{ authorized?: boolean }>(`${this.authorizationUrl}/check`, { params, withCredentials: true }).pipe(
+      map(response => {
+        const authorized = response?.authorized === true;
+        this.setCachedResult(cacheKey, authorized);
+        return authorized as boolean | null;
+      }),
+      catchError(() => of(null))
+    );
+  }
+
+  /**
    * Synchronous check from cache only.
    * Returns null if not in cache.
    *
@@ -332,11 +368,11 @@ export class PermissionService implements OnDestroy {
       .set('resourceType', resourceType.toString())
       .set('resourceId', resourceId);
 
-    return this.http.get<{ isAuthorized: boolean }>(
+    return this.http.get<{ authorized?: boolean }>(
       `${this.authorizationUrl}/check`,
       { params, withCredentials: true }
     ).pipe(
-      map(response => response.isAuthorized),
+      map(response => response?.authorized === true),
       catchError(error => {
         // 403 means not authorized, which is a valid response
         if (error.status === 403) {

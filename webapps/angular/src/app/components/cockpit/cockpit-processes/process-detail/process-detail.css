@@ -531,6 +531,46 @@
   color: var(--accent-hover);
 }
 
+/* Migration entry point next to "Definition version": version on the left, badge, "⇄ Migrate" right-aligned */
+.process-information dd.definition-version--migrate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.process-information dd .migrate-latest-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  background: rgba(245, 158, 11, 0.15);
+  color: #b45309;
+}
+
+.process-information dd .migrate-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: 11px;
+  white-space: nowrap;
+  word-break: normal;
+}
+
+.process-information dd .migrate-link-icon {
+  font-size: 10px;
+}
+
+/* Without MIGRATE_INSTANCE: shown but disabled (the click does nothing, the title explains why) */
+.process-information dd .migrate-link--disabled,
+.process-information dd .migrate-link--disabled:hover {
+  opacity: 0.5;
+  cursor: not-allowed;
+  text-decoration: none;
+  color: var(--accent-color);
+}
+
 /* Parent Process Link (Call Activity Navigation) */
 .parent-process-link {
   display: inline-flex;

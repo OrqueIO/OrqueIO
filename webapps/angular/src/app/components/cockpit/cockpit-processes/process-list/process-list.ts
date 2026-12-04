@@ -33,7 +33,8 @@ import {
   faMinus,
   faSync,
   faArrowUp,
-  faEnvelope
+  faEnvelope,
+  faExchangeAlt
 } from '@fortawesome/free-solid-svg-icons';
 import { forkJoin } from 'rxjs';
 
@@ -49,6 +50,8 @@ import { MOVE_INSTANCES_DIALOG_SESSION_KEY, BATCH_OPS_MODIFY_SIGNAL_KEY, SEARCH_
 import { CorrelateMessageModalComponent } from '../correlate-message-modal/correlate-message-modal';
 import { buildMessageNodeMap, extractMessageNames } from '../../../../utils/message-names.utils';
 import { MultiValueFilter } from '../../../../services/cockpit.service';
+import { PermissionService } from '../../../../services/permission.service';
+import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 
 interface SortConfig {
   column: string;
@@ -100,6 +103,7 @@ export class ProcessListComponent implements OnInit, OnDestroy {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private cdr = inject(ChangeDetectorRef);
+  private permissionService = inject(PermissionService);
 
   // Expose Math for template
   Math = Math;
@@ -134,6 +138,12 @@ export class ProcessListComponent implements OnInit, OnDestroy {
   faSync = faSync;
   faArrowUp = faArrowUp;
   faEnvelope = faEnvelope;
+  faExchangeAlt = faExchangeAlt;
+
+  // Migration entry point: MIGRATE_INSTANCE permission (undefined while checking, null if the check failed);
+  // definition id of the loaded activity statistics
+  migratePermission: boolean | null | undefined = undefined;
+  private activityStatisticsDefinitionId: string | null = null;
 
   @ViewChild('bpmnViewer') bpmnViewer!: BpmnViewerComponent;
   @ViewChild('modifyTab') modifyTab?: ModifyTabComponent;
@@ -251,6 +261,7 @@ export class ProcessListComponent implements OnInit, OnDestroy {
           this.loadProcessDefinition();
           this.loadProcessDefinitionVersions();
           this.loadProcessInstances();
+          this.loadMigratePermission();
         } else if (this.processDefinition) {
           this.buildBreadcrumbs();
         }
@@ -476,6 +487,7 @@ export class ProcessListComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (stats) => {
           this.activityStatistics = stats;
+          this.activityStatisticsDefinitionId = definitionId;
           this.cdr.markForCheck();
         }
       });
@@ -1299,5 +1311,92 @@ export class ProcessListComponent implements OnInit, OnDestroy {
 
     sessionStorage.setItem('batchOpsWizardState', JSON.stringify(state));
     this.router.navigate(['/cockpit/batch/operations']);
+  }
+
+  // ==================== Migration entry point ====================
+
+  private loadMigratePermission(): void {
+    const key = this.processDefinitionKey;
+    this.migratePermission = undefined;
+    this.permissionService.checkAuthorization('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, key)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(allowed => {
+        if (key !== this.processDefinitionKey) return;
+        this.migratePermission = allowed;
+        this.cdr.markForCheck();
+      });
+  }
+
+  /** Denied by the engine; a failed check (null) does not block, the engine stays the final judge. */
+  get migratePermissionDenied(): boolean {
+    return this.migratePermission === false;
+  }
+
+  /** Versions of the displayed definition that share its tenant (migration stays within a tenant). */
+  private get migrationCandidateVersions(): ProcessDefinition[] {
+    const tenantId = this.processDefinition?.tenantId ?? null;
+    return this.processDefinitionVersions.filter(v => (v.tenantId ?? null) === tenantId);
+  }
+
+  get latestVersionDefinition(): ProcessDefinition | null {
+    return this.migrationCandidateVersions.reduce<ProcessDefinition | null>(
+      (latest, v) => (!latest || v.version > latest.version ? v : latest), null);
+  }
+
+  /**
+   * Shown with a single version too (the target can be another process definition), and without the
+   * permission (disabled, see migrateButtonTooltip) once the check has answered.
+   */
+  get showMigrateButton(): boolean {
+    return this.migratePermission !== undefined && !!this.processDefinition;
+  }
+
+  /** Displayed version; for a single-version process it is that version (no selector is rendered). */
+  private get selectedVersionDefinition(): ProcessDefinition | null {
+    if (this.selectedVersion === 'all') return null;
+    const listed = this.processDefinitionVersions.find(v => v.id === this.selectedVersion);
+    if (listed) return listed;
+    return this.processDefinition?.id === this.selectedVersion ? this.processDefinition : null;
+  }
+
+  /**
+   * Running instances of the displayed version, from the activity statistics already loaded for the
+   * diagram (no extra call). Returns null while unknown.
+   */
+  get selectedVersionRunningCount(): number | null {
+    const def = this.selectedVersionDefinition;
+    if (!def) return null;
+    if (this.activityStatisticsDefinitionId !== def.id) return null;
+    return this.activityStatistics.reduce((sum, stat) => sum + (stat.instances || 0), 0);
+  }
+
+  get migrateButtonDisabled(): boolean {
+    return this.migratePermissionDenied || this.selectedVersion === 'all' || this.selectedVersionRunningCount === 0;
+  }
+
+  get migrateButtonTooltip(): string {
+    // The missing permission comes before the other reasons
+    if (this.migratePermissionDenied) {
+      return this.translateService.instant('cockpit.processes.migrateEntry.noPermission');
+    }
+    const def = this.selectedVersionDefinition;
+    if (!def) {
+      return this.translateService.instant('cockpit.processes.migrateEntry.selectVersion');
+    }
+    if (this.selectedVersionRunningCount === 0) {
+      return this.translateService.instant('cockpit.processes.migrateEntry.noRunningInstances');
+    }
+    return this.translateService.instant('cockpit.processes.migrateEntry.tooltip', { version: String(def.version) });
+  }
+
+  openMigrationWizard(): void {
+    const source = this.selectedVersionDefinition;
+    const latest = this.latestVersionDefinition;
+    if (!source || this.migrateButtonDisabled) return;
+    const queryParams: Record<string, string> = { source: source.id, from: 'process' };
+    if (latest && latest.id !== source.id) {
+      queryParams['target'] = latest.id;
+    }
+    this.router.navigate(['/cockpit/processes/migration'], { queryParams });
   }
 }

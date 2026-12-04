@@ -104,6 +104,7 @@ describe('ProcessDetailComponent', () => {
     cockpitService = {
       getProcessInstance: vi.fn().mockReturnValue(of(mockInstance)),
       getProcessDefinition: vi.fn().mockReturnValue(of(mockDefinition)),
+      getProcessDefinitionVersions: vi.fn().mockReturnValue(of([mockDefinition])),
       getProcessInstanceVariables: vi.fn().mockReturnValue(of(mockVariables)),
       getProcessInstanceActivities: vi.fn().mockReturnValue(of(mockActivities)),
       getProcessInstanceIncidents: vi.fn().mockReturnValue(of(mockIncidents)),

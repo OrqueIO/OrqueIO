@@ -255,6 +255,13 @@ button.breadcrumb-parent-name {
   fill-opacity: 0.05 !important;
 }
 
+/* Target highlight (mapping mode) - affects ONLY shapes, not text */
+.target-highlight .djs-visual > :nth-child(1) {
+  fill: rgba(59, 130, 246, 0.2) !important;
+  stroke: #3b82f6 !important;
+  stroke-width: 2px !important;
+}
+
 /* Activity Badges (Overlays) */
 
 .bpmn-badge {
@@ -287,6 +294,30 @@ button.breadcrumb-parent-name {
   background: #ef4444;
 }
 
+/* Migration status badges */
+.bpmn-badge-migration {
+  min-width: 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bpmn-badge-migration--valid {
+  background: #22c55e;
+}
+
+.bpmn-badge-migration--invalid {
+  background: #ef4444;
+}
+
+.bpmn-badge-migration--unmapped {
+  background: #f59e0b;
+}
+
 /* Collapsed Subprocess Drilldown Overlay */
 .bpmn-subprocess-drilldown {
   width: 20px;
@@ -301,6 +332,8 @@ button.breadcrumb-parent-name {
   display: flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+  z-index: 15;
 }
 
 .bpmn-subprocess-drilldown:hover {
@@ -447,4 +480,236 @@ button.breadcrumb-parent-name {
 
 .bpmn-modify-marker--target {
   background: #10b981;
+}
+
+/* Mapping button overlays */
+.bpmn-mapping-container {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
+  /* No transform needed - positioned at lower right corner via top/right */
+}
+
+.bpmn-mapping-container.bpmn-mapping-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.bpmn-mapping-button svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.bpmn-mapping-button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* Migration badge popover */
+.bpmn-mapping-popover {
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  padding: 12px;
+  min-width: 220px;
+  max-width: 320px;
+  width: 280px;
+  pointer-events: auto;
+  font-size: 12px;
+}
+
+.bpmn-mapping-popover__arrow {
+  position: absolute;
+  top: -6px;
+  left: 12px;
+  width: 12px;
+  height: 12px;
+  background: white;
+  transform: rotate(45deg);
+  box-shadow: -2px -2px 4px rgba(0, 0, 0, 0.05);
+}
+
+.bpmn-mapping-popover__title {
+  font-weight: 600;
+  font-size: 13px;
+  color: #374151;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e5e7eb;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bpmn-mapping-popover__title-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.bpmn-mapping-popover__title-badge--warning {
+  background: #fef3c7;
+  color: #d97706;
+  border: 1px solid #fbbf24;
+}
+
+.bpmn-mapping-popover__errors {
+  margin-bottom: 12px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.bpmn-mapping-popover__error-item {
+  font-size: 12px;
+  color: #dc2626;
+  background: #fee2e2;
+  padding: 6px 8px;
+  border-radius: 4px;
+  margin-bottom: 4px;
+  line-height: 1.4;
+}
+
+.bpmn-mapping-popover__error-item:last-child {
+  margin-bottom: 0;
+}
+
+.bpmn-mapping-popover__error-raw {
+  font-size: 10px;
+  color: #991b1b;
+  margin-top: 4px;
+  opacity: 0.8;
+  font-style: italic;
+}
+
+.bpmn-mapping-popover__checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #374151;
+  margin-bottom: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bpmn-mapping-popover__checkbox input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.bpmn-mapping-popover__note {
+  font-size: 11px;
+  color: #6b7280;
+  line-height: 1.5;
+  margin-bottom: 12px;
+  font-style: italic;
+}
+
+.bpmn-mapping-popover__linked-parent {
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #fef9f0;
+  border: 1px solid #fbbf24;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #92400e;
+  line-height: 1.4;
+}
+
+.bpmn-mapping-popover__remove-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  background: white;
+  border: 1.5px solid #ef4444;
+  border-radius: 6px;
+  color: #ef4444;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bpmn-mapping-popover__remove-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.bpmn-mapping-popover__remove-btn:hover {
+  background: #ef4444;
+  color: white;
+}
+
+.bpmn-mapping-popover__remove-btn:focus-visible {
+  outline: 2px solid #ef4444;
+  outline-offset: 2px;
+}
+
+/* Make migration badges clickable */
+.bpmn-badge-migration--valid,
+.bpmn-badge-migration--invalid {
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.bpmn-badge-migration--valid:hover,
+.bpmn-badge-migration--invalid:hover {
+  transform: scale(1.1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.bpmn-badge-migration--valid:focus-visible,
+.bpmn-badge-migration--invalid:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* Variant C: compact popover for "Parent in error" note */
+.bpmn-mapping-popover--variant-c {
+  padding: 10px;
+}
+
+.bpmn-mapping-popover--variant-c .bpmn-mapping-popover__title {
+  font-size: 12px;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  gap: 6px;
+}
+
+.bpmn-mapping-popover--variant-c .bpmn-mapping-popover__title-badge--warning {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+
+.bpmn-mapping-popover--variant-c .bpmn-mapping-popover__remove-btn {
+  background: transparent;
+  border: none;
+  padding: 6px 0;
+  justify-content: flex-end;
+  font-size: 11px;
+  font-weight: 500;
+  gap: 4px;
+}
+
+.bpmn-mapping-popover--variant-c .bpmn-mapping-popover__remove-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.bpmn-mapping-popover--variant-c .bpmn-mapping-popover__remove-btn:hover {
+  background: transparent;
+  color: #dc2626;
+  text-decoration: underline;
 }

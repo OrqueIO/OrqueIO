@@ -1,0 +1,457 @@
+<div class="cockpit-layout">
+  <main class="cockpit-main">
+    <app-cockpit-header [breadcrumbs]="breadcrumbs"></app-cockpit-header>
+
+    <div class="processes-tabs-bar">
+      <nav class="process-tabs">
+        <a class="process-tab"
+           routerLink="/cockpit/processes/definitions"
+           routerLinkActive="active"
+           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
+          {{ 'cockpit.processes.tabs.definitions' | translate }}
+        </a>
+        <a class="process-tab"
+           routerLink="/cockpit/processes/search"
+           routerLinkActive="active"
+           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
+          {{ 'cockpit.processes.tabs.searchInstances' | translate }}
+        </a>
+        <a class="process-tab"
+           routerLink="/cockpit/processes/migration"
+           routerLinkActive="active"
+           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
+          {{ 'cockpit.processes.tabs.migration' | translate }}
+        </a>
+      </nav>
+    </div>
+
+    <div class="tab-content">
+      <div class="criteria-zone">
+        <div class="panel-header-bar">
+          <fa-icon [icon]="faExchangeAlt" class="panel-header-icon"></fa-icon>
+          <span class="panel-header-title">{{ 'migration.title' | translate }}</span>
+        </div>
+
+        <div class="panel-body" [class.step-3-flush]="currentStep() === 3" [class.step-4-flush]="currentStep() === 4" [class.step-5-flush]="currentStep() === 5">
+      <div class="migration-wizard-header">
+        <app-batch-wizard-stepper
+          [steps]="wizardSteps"
+          [currentStep]="currentStep()">
+        </app-batch-wizard-stepper>
+      </div>
+
+      @if (entryBackLink(); as back) {
+        <div class="entry-back">
+          <a class="entry-back-link" data-testid="migration-entry-back"
+             [routerLink]="back.commands" [queryParams]="back.queryParams">
+            &larr; {{ (back.from === 'instance' ? 'migration.entryPoint.backToInstance' : 'migration.entryPoint.backToProcess') | translate }}
+          </a>
+        </div>
+      }
+
+      @if (currentStep() === 1 && entryWarning(); as warningKey) {
+        <div class="entry-warning" role="alert" data-testid="migration-entry-warning">
+          <fa-icon [icon]="faExclamationTriangle" class="entry-warning-icon"></fa-icon>
+          <span class="fallback-banner-message">{{ warningKey | translate }}</span>
+          <button
+            type="button"
+            class="fallback-banner-close"
+            (click)="dismissEntryWarning()"
+            [attr.aria-label]="'migration.fallbackBanner.dismiss' | translate">
+            &#x2715;
+          </button>
+        </div>
+      }
+
+      @if (currentStep() === 1 && migratePermissionMessage(); as permissionMessage) {
+        <div class="entry-warning migration-permission-error" role="alert" data-testid="migration-permission-error">
+          <fa-icon [icon]="faExclamationTriangle" class="entry-warning-icon"></fa-icon>
+          <span class="fallback-banner-message">{{ permissionMessage }}</span>
+        </div>
+      }
+
+      @if (showEntryBanner() && entryContext(); as ctx) {
+        <div class="fallback-banner" role="status" data-testid="migration-entry-banner">
+          <svg class="fallback-banner-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none"/>
+            <text x="12" y="16" text-anchor="middle" font-size="14" font-weight="bold" fill="currentColor">i</text>
+          </svg>
+          <span class="fallback-banner-message">
+            @if (ctx.from === 'instance') {
+              {{ 'migration.entryPoint.openedFromInstance' | translate:{ instanceId: ctx.instanceId || '', name: ctx.name, version: '' + ctx.sourceVersion } }}
+            } @else {
+              {{ 'migration.entryPoint.openedFromProcess' | translate:{ name: ctx.name, version: '' + ctx.sourceVersion } }}
+            }
+            @if (ctx.targetDefinitionId) {
+              {{ 'migration.entryPoint.targetLatest' | translate:{ version: '' + ctx.latestVersion } }}
+            } @else {
+              <strong>{{ 'migration.entryPoint.selectTarget' | translate }}</strong>
+            }
+            @if (ctx.instanceId) {
+              {{ 'migration.entryPoint.instancePreselected' | translate }}
+            }
+            <a href="" class="entry-change-link" data-testid="migration-entry-change"
+               (click)="$event.preventDefault(); focusEntrySelectors()">{{ 'migration.entryPoint.change' | translate }}</a>
+          </span>
+        </div>
+      }
+
+      @if (currentStep() === 1 && showFallbackBanner()) {
+        <div class="fallback-banner" role="status">
+          <svg class="fallback-banner-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none"/>
+            <text x="12" y="16" text-anchor="middle" font-size="14" font-weight="bold" fill="currentColor">i</text>
+          </svg>
+          <span class="fallback-banner-message">{{ 'migration.fallbackBanner.message' | translate }}</span>
+          <button
+            type="button"
+            class="fallback-banner-close"
+            (click)="dismissFallbackBanner()"
+            [attr.aria-label]="'migration.fallbackBanner.dismiss' | translate">
+            &#x2715;
+          </button>
+        </div>
+      }
+
+      @if (currentStep() === 1) {
+        <div class="step-content step-1">
+        @if (loadingState() === 'loading') {
+          <p class="info-text">{{ 'migration.loadingDefinitions' | translate }}</p>
+        }
+
+        @if (loadingState() === 'error') {
+          <p class="error-text">{{ errorMessage() || ('migration.errorLoadingDefinitions' | translate) }}</p>
+        }
+
+        @if (loadingState() === 'loaded') {
+          <!-- Header: Source and Target selectors on one line -->
+          <div class="mapping-header">
+            <div class="definition-selector">
+              <span class="selector-label">{{ 'migration.source' | translate }}:</span>
+              <select
+                id="sourceKey"
+                class="custom-select selector-key"
+                [ngModel]="sourceKey()"
+                (ngModelChange)="onSourceKeyChange($event)"
+                [attr.aria-label]="'migration.sourceProcessKey' | translate">
+                <option value="">{{ 'migration.selectKey' | translate }}</option>
+                @for (key of availableKeys(); track key) {
+                  <option [value]="key">{{ key }}</option>
+                }
+              </select>
+              <select
+                id="sourceVersion"
+                class="custom-select selector-version"
+                [disabled]="!sourceKey()"
+                (change)="onSourceVersionChange(+$any($event.target).value)"
+                [attr.aria-label]="'migration.sourceVersion' | translate">
+                <option value="">{{ 'migration.selectVersion' | translate }}</option>
+                @for (def of sourceVersions(); track def.id) {
+                  <option [value]="def.version" [selected]="sourceVersion() === def.version">v{{ def.version }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="selector-divider"></div>
+
+            <div class="definition-selector">
+              <span class="selector-label">{{ 'migration.target' | translate }}:</span>
+              <select
+                id="targetKey"
+                class="custom-select selector-key"
+                [ngModel]="targetKey()"
+                (ngModelChange)="onTargetKeyChange($event)"
+                [attr.aria-label]="'migration.targetProcessKey' | translate">
+                <option value="">{{ 'migration.selectKey' | translate }}</option>
+                @for (key of availableKeys(); track key) {
+                  <option [value]="key">{{ key }}</option>
+                }
+              </select>
+              <select
+                id="targetVersion"
+                class="custom-select selector-version"
+                [disabled]="!targetKey()"
+                (change)="onTargetVersionChange(+$any($event.target).value)"
+                [attr.aria-label]="'migration.targetVersion' | translate">
+                <option value="">{{ 'migration.selectVersion' | translate }}</option>
+                @for (def of targetVersions(); track def.id) {
+                  <option [value]="def.version" [selected]="targetVersion() === def.version">v{{ def.version }}</option>
+                }
+              </select>
+            </div>
+          </div>
+
+          <div class="diagrams-container">
+            <div class="diagram-panel diagram-panel-source">
+              @if (sourceXmlLoading()) {
+                <div class="diagram-empty">{{ 'migration.loadingDiagram' | translate }}</div>
+              } @else if (sourceXml()) {
+                <app-bpmn-viewer #sourceViewer
+                  [xml]="sourceXml()"
+                  [activityBadges]="sourceActivityBadges()"
+                  [enableMappingButtons]="enableMappingButtons()"
+                  [mappedActivityIds]="mappedSourceActivityIds()"
+                  [migrationReport]="migrationReport()"
+                  [editableInstructions]="editableInstructions()"
+                  [isSourceViewer]="true"
+                  [targetElementNames]="targetElementNames()"
+                  [targetMultiInstanceDependencies]="targetMultiInstanceDependencies()"
+                  [hoveredMappingSourceId]="hoveredSourceActivityId()"
+                  [hoveredRemoveButtonActivityIds]="hoveredRemoveButtonSource()"
+                  [showResetButton]="true"
+                  (createMapping)="onCreateMapping($event)"
+                  (deleteMapping)="onDeleteMapping($event)"
+                  (selectMappedActivity)="onSelectMappedActivity($event)"
+                  (elementHover)="onElementHover($event)"
+                  (backgroundClick)="onCancelMapping()"
+                  (viewerReady)="onSourceViewerReady()"
+                  (navigationChange)="onSourceNavigationChange($event)"
+                  (updateEventTriggerChange)="onUpdateEventTriggerChange($event)">
+                </app-bpmn-viewer>
+              } @else {
+                <div class="diagram-empty">{{ 'migration.selectSourceDiagram' | translate }}</div>
+              }
+            </div>
+
+            <div class="diagram-panel diagram-panel-target">
+              @if (targetXmlLoading()) {
+                <div class="diagram-empty">{{ 'migration.loadingDiagram' | translate }}</div>
+              } @else if (targetXml()) {
+                <app-bpmn-viewer #targetViewer
+                  [xml]="targetXml()"
+                  [activityBadges]="targetActivityBadges()"
+                  [mappingMode]="mappingMode()"
+                  [highlightTargets]="mappingMode()"
+                  [migrationReport]="migrationReport()"
+                  [editableInstructions]="editableInstructions()"
+                  [enableMappingButtons]="enableMappingButtons()"
+                  [mappedActivityIds]="mappedTargetActivityIds()"
+                  [targetMultiInstanceDependencies]="targetMultiInstanceDependencies()"
+                  [hoveredMappingSourceId]="hoveredTargetActivityId()"
+                  [showResetButton]="true"
+                  (selectTarget)="onSelectTarget($event)"
+                  (deleteMapping)="onDeleteMapping($event)"
+                  (elementHover)="onElementHover($event)"
+                  (backgroundClick)="onCancelMapping()"
+                  (viewerReady)="onTargetViewerReady()"
+                  (navigationChange)="onTargetNavigationChange($event)">
+                </app-bpmn-viewer>
+              } @else {
+                <div class="diagram-empty">{{ 'migration.selectTargetDiagram' | translate }}</div>
+              }
+            </div>
+
+            @if (migrationPlan() && migrationPlan()!.instructions.length > 0) {
+              <app-migration-arrows
+                [instructions]="migrationPlan()!.instructions"
+                [report]="migrationReport()"
+                [showAll]="showMigrationPlan"
+                [mappingMode]="mappingMode()"
+                [mappingSourceActivityId]="mappingSourceActivityId()"
+                [customAnchors]="customAnchors()"
+                (anchorsChanged)="onAnchorsChanged($event)"
+                (arrowHover)="onArrowHover($event)">
+              </app-migration-arrows>
+            }
+            @if (mappingMode() && (!migrationPlan() || migrationPlan()!.instructions.length === 0)) {
+              <app-migration-arrows
+                [instructions]="[]"
+                [report]="null"
+                [showAll]="false"
+                [mappingMode]="mappingMode()"
+                [mappingSourceActivityId]="mappingSourceActivityId()"
+                [customAnchors]="customAnchors()"
+                (anchorsChanged)="onAnchorsChanged($event)"
+                (arrowHover)="onArrowHover($event)">
+              </app-migration-arrows>
+            }
+          </div>
+
+          <!-- Undo toast -->
+          @if (undoToastService.toastState().visible) {
+            <div class="undo-toast" role="status" aria-live="polite">
+              <span class="undo-toast__message">{{ 'migration.mappingRemoved' | translate }}</span>
+              <button type="button" class="undo-toast__button" (click)="onUndoDeleteMapping()">
+                {{ 'migration.undo' | translate }}
+              </button>
+            </div>
+          }
+
+          <!-- Unmapped activities with instances warning -->
+          @if (shouldShowUnmappedWarning()) {
+            <div id="unmapped-activities-warning" class="unmapped-alert" role="status" aria-live="polite">
+              <span class="unmapped-alert__accent" aria-hidden="true"></span>
+              <div class="unmapped-alert__icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M10 6v4m0 3h.01M4.93 15h10.14a1 1 0 00.86-1.5l-5.07-8.5a1 1 0 00-1.72 0l-5.07 8.5a1 1 0 00.86 1.5z" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="unmapped-alert__text">
+                <p class="unmapped-alert__title">
+                  {{ (unmappedActivitiesWithInstances().length === 1 ? 'migration.unmappedActivitiesTitle.singular' : 'migration.unmappedActivitiesTitle.plural') | translate: { count: '' + unmappedActivitiesWithInstances().length } }}
+                </p>
+                <p class="unmapped-alert__hint">
+                  {{ (unmappedActivitiesWithInstances().length === 1 ? 'migration.unmappedActivitiesHint.singular' : 'migration.unmappedActivitiesHint.plural') | translate }}
+                </p>
+              </div>
+              <ul class="unmapped-alert__list">
+                @for (activity of visibleUnmappedActivities(); track activity.activityId) {
+                  <li>
+                    <button
+                      type="button"
+                      class="unmapped-chip"
+                      (click)="onUnmappedActivityClick(activity.activityId)"
+                      [attr.aria-label]="activity.activityId + ', ' + activity.instances + ' ' + (activity.instances === 1 ? ('migration.instance' | translate) : ('migration.instances' | translate))">
+                      <code>{{ activity.activityId }}</code>
+                      <span class="unmapped-chip__count">{{ activity.instances }}</span>
+                    </button>
+                  </li>
+                }
+                @if (remainingUnmappedCount() > 0) {
+                  <li>
+                    <span class="unmapped-chip" [attr.title]="remainingActivitiesTitle()">
+                      +{{ remainingUnmappedCount() }}
+                    </span>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+
+          <div class="migration-footer">
+            <div class="footer-left">
+              @if (isSourceTargetIdentical()) {
+                <span class="warning-message">{{ 'migration.identicalSourceTarget' | translate }}</span>
+              }
+            </div>
+            <div class="footer-checkboxes">
+              <label class="checkbox-label">
+                <input type="checkbox" [checked]="linkDiagramsNavigation()" (change)="linkDiagramsNavigation.set($any($event.target).checked)">
+                <span>{{ 'migration.linkDiagramsNavigation' | translate }}</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" [(ngModel)]="showMigrationPlan">
+                <span>{{ 'migration.showMigrationPlan' | translate }}</span>
+              </label>
+            </div>
+            <div class="footer-right">
+              <button
+                class="btn btn-primary"
+                [disabled]="!canGoToSetVariables()"
+                (click)="onGoToSetVariables()"
+                [attr.aria-describedby]="shouldShowUnmappedWarning() ? 'unmapped-activities-warning' : (setVariablesDisabledReason() ? 'set-variables-disabled-reason' : null)"
+                [title]="detailedDisabledReason() || (setVariablesDisabledReason() ? (setVariablesDisabledReason()! | translate) : '')">
+                {{ 'migration.setVariables' | translate }} →
+              </button>
+              @if (setVariablesDisabledReason()) {
+                <span id="set-variables-disabled-reason" class="sr-only">{{ detailedDisabledReason() || (setVariablesDisabledReason()! | translate) }}</span>
+              }
+            </div>
+          </div>
+        }
+        </div>
+      }
+
+      @if (currentStep() === 2) {
+        <div class="step-content step-2">
+          <app-migration-variables-step
+            [variables]="variables()"
+            [validationStates]="validationService.variableValidationStates()"
+            [canProceed]="canProceedFromVariables()"
+            [disabledReason]="variablesDisabledReason()"
+            (back)="onVariablesBack()"
+            (next)="onVariablesNext()"
+            (addVariable)="onAddVariable()"
+            (editVariable)="onEditVariable($event)"
+            (deleteVariable)="onDeleteVariable($event)"
+            (retryValidation)="onRetryValidation()">
+          </app-migration-variables-step>
+        </div>
+      }
+
+      @if (currentStep() === 3) {
+        <div class="step-content step-3 step-flush">
+          <app-migration-instances-step
+            [sourceDefinitionId]="sourceDefinitionId()!"
+            [sourceVersion]="sourceVersion()!"
+            [targetDefinitionId]="targetDefinitionId()!"
+            [instructions]="editableInstructions()"
+            [variables]="variables()"
+            [initialCriteria]="linkFilterCriteria()"
+            [initialVnIgnoreCase]="linkVnIgnoreCase()"
+            [initialVvIgnoreCase]="linkVvIgnoreCase()"
+            [initialState]="instancesStepState()"
+            (back)="onSelectInstancesBack($event)"
+            (next)="onSelectInstancesNext($event)">
+          </app-migration-instances-step>
+        </div>
+      }
+
+      @if (currentStep() === 4) {
+        <div class="step-content step-4 step-flush">
+          <app-migration-confirm-step
+            [migrationPlan]="migrationPlan()!"
+            [variables]="variables()"
+            [instancesState]="instancesStepState()!"
+            [sourceXml]="sourceXml()"
+            [targetXml]="targetXml()"
+            [initialState]="confirmStepState()"
+            (back)="onConfirmBack($event)"
+            (next)="onConfirmNext($event)">
+          </app-migration-confirm-step>
+        </div>
+      }
+
+      @if (currentStep() === 5) {
+        <div class="step-content step-5 step-flush">
+          <app-migration-results-step
+            [result]="executionResult()"
+            [sourceXml]="sourceXml()"
+            [targetXml]="targetXml()"
+            [targetKey]="targetKey()"
+            [targetVersion]="targetVersion()"
+            [sourceVersion]="sourceVersion()"
+            [isRetrying]="executing()"
+            (startNewMigration)="onStartNewMigration()"
+            (backToMapping)="onBackToMapping()"
+            (backToInstances)="onBackToInstances()"
+            (backToConfirm)="onBackToConfirm()"
+            (retryExecution)="onRetryExecution()">
+          </app-migration-results-step>
+        </div>
+      }
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Variable Modal -->
+  @if (isVariableModalOpen()) {
+    <app-migration-variable-modal
+      [existingVariables]="variables()"
+      [editingVariable]="editingVariableIndex() !== null ? variables()[editingVariableIndex()!] : null"
+      (save)="onSaveVariable($event)"
+      (closeModal)="onCloseVariableModal()">
+    </app-migration-variable-modal>
+  }
+
+  <!-- Undo Toast for Variable Deletion -->
+  @if (undoToastService.toastState().visible && undoToastService.toastState().snapshot?.type === 'variable-delete') {
+    <div class="undo-toast">
+      <span class="undo-toast__message">{{ 'migration.variables.variableDeleted' | translate }}</span>
+      <button
+        type="button"
+        class="undo-toast__button"
+        (click)="onUndoVariableDelete()">
+        {{ 'migration.variables.undo' | translate }}
+      </button>
+      <button
+        type="button"
+        class="undo-toast__close"
+        (click)="undoToastService.dismiss()"
+        [attr.aria-label]="'migration.variables.close' | translate">
+        &#x2715;
+      </button>
+    </div>
+  }
+</div>
