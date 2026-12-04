@@ -102,7 +102,10 @@
             <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none"/>
             <text x="12" y="16" text-anchor="middle" font-size="14" font-weight="bold" fill="currentColor">i</text>
           </svg>
-          <span class="fallback-banner-message">{{ 'migration.fallbackBanner.message' | translate }}</span>
+          <span class="fallback-banner-message" data-testid="migration-shared-link-banner">
+            {{ 'migration.fallbackBanner.message' | translate }}
+            <span class="fallback-banner-note" data-testid="migration-shared-link-note">{{ 'migration.fallbackBanner.notIncluded' | translate }}</span>
+          </span>
           <button
             type="button"
             class="fallback-banner-close"

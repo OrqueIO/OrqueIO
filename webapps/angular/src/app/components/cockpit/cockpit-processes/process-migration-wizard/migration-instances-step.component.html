@@ -57,8 +57,10 @@
               type="button"
               class="filter-action-btn"
               (click)="copyFilterLink()"
+              data-testid="migration-copy-filter-link"
               [attr.aria-label]="'migration.instances.copyFilterLink' | translate"
-              [title]="'migration.instances.copyFilterLink' | translate">
+              [attr.aria-description]="'migration.instances.copyFilterLinkTooltip' | translate"
+              [title]="'migration.instances.copyFilterLinkTooltip' | translate">
               <fa-icon [icon]="faLink"></fa-icon>
             </button>
             <!-- Old dropdown (hidden via CSS) -->

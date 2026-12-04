@@ -3,7 +3,8 @@ import {
   inject, DestroyRef, effect, untracked, HostListener, OnDestroy,
   ViewChild, ElementRef, afterNextRender, Injector
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { CommonModule, DOCUMENT, Location } from '@angular/common';
+import { Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
@@ -28,6 +29,11 @@ import { buildRuntimeProcessInstanceQuery, type ProcessInstanceQueryDto } from '
 
 export type SelectionMode = 'instance' | 'query';
 
+export const MIGRATION_WIZARD_PATH = '/cockpit/processes/migration';
+
+export const SHARED_LINK_PARAM = 'shared';
+export const SHARED_LINK_VALUE = '1';
+
 export interface InstancesStepState {
   mode: SelectionMode;
   processInstanceIds?: string[];
@@ -35,19 +41,6 @@ export interface InstancesStepState {
   totalCount: number;
   label: string;
   filterCriteria?: MultiValueFilter[];
-}
-
-
-export interface MigrationWizardSnapshot {
-  sourceDefinitionId: string;
-  targetDefinitionId: string;
-  instructions: any[];
-  variables: any[];
-  filterCriteria: MultiValueFilter[];
-  vnIgnoreCase: boolean;
-  vvIgnoreCase: boolean;
-  mode: SelectionMode;
-  createdAt: string;
 }
 
 
@@ -75,6 +68,9 @@ export class MigrationInstancesStepComponent implements OnDestroy {
   private processInstanceService = inject(ProcessInstanceService);
   private destroyRef = inject(DestroyRef);
   private injector = inject(Injector);
+  private router = inject(Router);
+  private location = inject(Location);
+  private document = inject(DOCUMENT);
 
   @ViewChild('saveMenuButton', { read: ElementRef }) saveMenuButton?: ElementRef<HTMLButtonElement>;
   @ViewChild('savedFiltersMenuContainer', { read: ElementRef }) savedFiltersMenuContainer?: ElementRef<HTMLDivElement>;
@@ -157,9 +153,6 @@ export class MigrationInstancesStepComponent implements OnDestroy {
   private readonly loadInstances$ = new Subject<void>();
   private readonly loadActivities$ = new Subject<string>();
   private readonly SAVED_FILTERS_KEY = 'cockpit-saved-filters';
-  private readonly SNAPSHOT_KEY_PREFIX = 'migration-wizard-link:';
-  private readonly SNAPSHOT_MAX_COUNT = 10;
-  private readonly SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   private statusMessageTimeout: ReturnType<typeof setTimeout> | null = null;
 
   private scrollListener?: () => void;
@@ -515,103 +508,44 @@ export class MigrationInstancesStepComponent implements OnDestroy {
     }
   }
 
+  /**
+   * Absolute URL of the migration wizard carrying the whole shared state in its query string
+   * (source, target, filter). It is built by the router and prefixed with the application base
+   * href (e.g. /orqueio/app/), so it is served by the SPA fallback of the webapp in production,
+   * exactly like the URLs the router itself writes in the address bar (batch operations).
+   */
   private buildFilterUrl(): string {
-    const baseUrl = window.location.origin + '/cockpit/processes/migration';
-    const params = new URLSearchParams();
-
-    const snapshotId = this.saveSnapshot();
-    if (snapshotId) {
-      params.append('restore', snapshotId);
-    }
+    const queryParams: Record<string, string> = {};
 
     const sourceDefId = this.sourceDefinitionId();
     const targetDefId = this.targetDefinitionId();
     if (sourceDefId) {
-      params.append('source', sourceDefId);
+      queryParams['source'] = sourceDefId;
     }
     if (targetDefId) {
-      params.append('target', targetDefId);
+      queryParams['target'] = targetDefId;
     }
 
     const criteria = this.filterCriteria().filter(c =>
       c.field !== 'processDefinition' && c.field !== 'state'
     );
     if (criteria.length > 0) {
-      params.append('criteria', JSON.stringify(criteria));
+      queryParams['criteria'] = JSON.stringify(criteria);
     }
 
     if (this.vnIgnoreCase()) {
-      params.append('vnIgnoreCase', 'true');
+      queryParams['vnIgnoreCase'] = 'true';
     }
 
     if (this.vvIgnoreCase()) {
-      params.append('vvIgnoreCase', 'true');
+      queryParams['vvIgnoreCase'] = 'true';
     }
 
-    return `${baseUrl}?${params.toString()}`;
-  }
+    queryParams[SHARED_LINK_PARAM] = SHARED_LINK_VALUE;
 
-  private saveSnapshot(): string | null {
-    try {
-      const snapshotId = crypto.randomUUID();
-      const snapshot: MigrationWizardSnapshot = {
-        sourceDefinitionId: this.sourceDefinitionId(),
-        targetDefinitionId: this.targetDefinitionId(),
-        instructions: this.instructions(),
-        variables: this.variables(),
-        filterCriteria: this.filterCriteria().filter(c =>
-          c.field !== 'processDefinition' && c.field !== 'state'
-        ),
-        vnIgnoreCase: this.vnIgnoreCase(),
-        vvIgnoreCase: this.vvIgnoreCase(),
-        mode: this.mode(),
-        createdAt: new Date().toISOString()
-      };
-
-      const key = this.SNAPSHOT_KEY_PREFIX + snapshotId;
-      localStorage.setItem(key, JSON.stringify(snapshot));
-
-      this.cleanupSnapshots();
-
-      return snapshotId;
-    } catch (error) {
-      console.warn('Failed to save migration snapshot to localStorage:', error);
-      return null;
-    }
-  }
-
-  private cleanupSnapshots(): void {
-    try {
-      const now = Date.now();
-      const snapshots: { key: string; createdAt: number }[] = [];
-
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key?.startsWith(this.SNAPSHOT_KEY_PREFIX)) {
-          try {
-            const data = JSON.parse(localStorage.getItem(key)!);
-            const createdAt = new Date(data.createdAt).getTime();
-
-            if (now - createdAt > this.SNAPSHOT_MAX_AGE_MS) {
-              localStorage.removeItem(key);
-            } else {
-              snapshots.push({ key, createdAt });
-            }
-          } catch {
-            localStorage.removeItem(key);
-          }
-        }
-      }
-
-      if (snapshots.length > this.SNAPSHOT_MAX_COUNT) {
-        snapshots.sort((a, b) => b.createdAt - a.createdAt);
-        for (let i = this.SNAPSHOT_MAX_COUNT; i < snapshots.length; i++) {
-          localStorage.removeItem(snapshots[i].key);
-        }
-      }
-    } catch (error) {
-      console.warn('Failed to cleanup snapshots:', error);
-    }
+    const tree = this.router.createUrlTree([MIGRATION_WIZARD_PATH], { queryParams });
+    const path = this.location.prepareExternalUrl(this.router.serializeUrl(tree));
+    return new URL(path, this.document.location.origin).href;
   }
 
   toggleSaveDropdown(event?: Event): void {
