@@ -29,7 +29,8 @@ import {
   faCompress,
   faSitemap,
   faArrowUp,
-  faEnvelope
+  faEnvelope,
+  faExchangeAlt
 } from '@fortawesome/free-solid-svg-icons';
 import { forkJoin, of, timeout, catchError } from 'rxjs';
 import { map } from 'rxjs/operators';
@@ -57,6 +58,8 @@ import { BetaBadgeComponent } from '../../../../shared/beta-badge/beta-badge';
 import { CamDatePipe } from '../../../../pipes/cam-date.pipe';
 import { BpmnViewerComponent, ActivityBadge, BpmnElement, CallActivityClickEvent, ParentBreadcrumb, EXPAND_DIAGRAM_STATE_KEY } from '../../../../shared/bpmn-viewer/bpmn-viewer';
 import { CorrelateMessageModalComponent } from '../correlate-message-modal/correlate-message-modal';
+import { PermissionService } from '../../../../services/permission.service';
+import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 import { buildMessageNodeMap, extractMessageNames } from '../../../../utils/message-names.utils';
 import { ActivityInstanceTreeComponent } from '../../../../shared/activity-instance-tree/activity-instance-tree';
 import { ConfirmDialogComponent } from '../../../../shared/confirm-dialog/confirm-dialog';
@@ -112,6 +115,7 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
   private navMenuService = inject(NavMenuService);
   private cdr = inject(ChangeDetectorRef);
   private router = inject(Router);
+  private permissionService = inject(PermissionService);
 
   // Icons
   faSpinner = faSpinner;
@@ -139,6 +143,12 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
   faSitemap = faSitemap;
   faArrowUp = faArrowUp;
   faEnvelope = faEnvelope;
+  faExchangeAlt = faExchangeAlt;
+
+  // Migration entry point: MIGRATE_INSTANCE permission (undefined while loading, null if the check failed)
+  // and versions of the instance's definition
+  migrateInstancePermission: boolean | null | undefined = undefined;
+  migrationVersions: ProcessDefinition[] = [];
 
   processId = '';
   loading = true;
@@ -405,6 +415,7 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
             this.loadActivityStatistics(instance.processDefinitionId);
             this.loadProcessDefinition(instance.processDefinitionId);
           }
+          this.loadMigrationEntry(instance);
 
           // Load runtime activity tree for running processes
           if (instance?.state === 'ACTIVE' || instance?.state === 'SUSPENDED') {
@@ -1406,6 +1417,93 @@ getTasklistUrl(task: UserTask): string {
 
   isProcessRunning(): boolean {
     return this.processInstance?.state === 'ACTIVE' || this.processInstance?.state === 'SUSPENDED';
+  }
+
+  // ==================== Migration entry point ====================
+
+  /**
+   * Checks MIGRATE_INSTANCE on the definition and loads its versions, in parallel (only for running instances).
+   * Both are loaded with or without the permission: without it, the entry point is shown disabled.
+   */
+  private loadMigrationEntry(instance: ProcessInstanceDetail | null): void {
+    this.migrateInstancePermission = undefined;
+    this.migrationVersions = [];
+    const key = instance?.processDefinitionKey;
+    const instanceId = instance?.id;
+    if (!key || !this.isProcessRunning()) return;
+
+    forkJoin({
+      allowed: this.permissionService.checkAuthorization('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, key),
+      versions: this.cockpitService.getProcessDefinitionVersions(key).pipe(catchError(() => of([] as ProcessDefinition[])))
+    })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(({ allowed, versions }) => {
+        if (this.processInstance?.id !== instanceId) return;
+        this.migrationVersions = versions || [];
+        this.migrateInstancePermission = allowed;
+        this.cdr.markForCheck();
+      });
+  }
+
+  /** Denied by the engine; a failed check (null) does not block, the engine stays the final judge. */
+  get migrateInstanceDenied(): boolean {
+    return this.migrateInstancePermission === false;
+  }
+
+  /** Versions in the same tenant as the instance's definition (migration stays within a tenant). */
+  private get migrationCandidateVersions(): ProcessDefinition[] {
+    const tenantId = this.processInstance?.tenantId ?? null;
+    return this.migrationVersions.filter(v => (v.tenantId ?? null) === tenantId);
+  }
+
+  get migrationCurrentVersion(): number | null {
+    const id = this.processInstance?.processDefinitionId;
+    return this.migrationVersions.find(v => v.id === id)?.version ?? this.processDefinition?.version ?? null;
+  }
+
+  get migrationLatestDefinition(): ProcessDefinition | null {
+    return this.migrationCandidateVersions.reduce<ProcessDefinition | null>(
+      (latest, v) => (!latest || v.version > latest.version ? v : latest), null);
+  }
+
+  /**
+   * Any running instance, whatever the number of versions (the target can be another process definition),
+   * once the permission check has answered; disabled without the permission.
+   */
+  get showMigrateInstance(): boolean {
+    return this.isProcessRunning() && this.migrateInstancePermission !== undefined;
+  }
+
+  get isOnLatestVersion(): boolean {
+    const latest = this.migrationLatestDefinition;
+    return !latest || latest.id === this.processInstance?.processDefinitionId;
+  }
+
+  get migrateInstanceTooltip(): string {
+    if (this.migrateInstanceDenied) {
+      return this.translateService.instant('cockpit.processes.migrateEntry.noPermission');
+    }
+    const title = this.translateService.instant('cockpit.processDetail.migrateEntry.tooltip');
+    const detail = this.translateService.instant('cockpit.processDetail.migrateEntry.tooltipVersions', {
+      current: String(this.migrationCurrentVersion ?? '-'),
+      latest: String(this.migrationLatestDefinition?.version ?? '-')
+    });
+    return `${title}\n${detail}`;
+  }
+
+  openMigrationWizard(): void {
+    const instance = this.processInstance;
+    if (!instance?.id || !instance.processDefinitionId || !this.showMigrateInstance || this.migrateInstanceDenied) return;
+    const latest = this.migrationLatestDefinition;
+    const queryParams: Record<string, string> = {
+      source: instance.processDefinitionId,
+      instanceId: instance.id,
+      from: 'instance'
+    };
+    if (latest && latest.id !== instance.processDefinitionId) {
+      queryParams['target'] = latest.id;
+    }
+    this.router.navigate(['/cockpit/processes/migration'], { queryParams });
   }
 
   hasFailedJobs(): boolean {

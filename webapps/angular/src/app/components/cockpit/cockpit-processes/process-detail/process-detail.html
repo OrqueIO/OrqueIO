@@ -58,6 +58,17 @@
           <fa-icon [icon]="faEnvelope"></fa-icon>
         </button>
 
+        <!-- Migrate Instance -->
+        <button class="toolbar-btn toolbar-btn--info"
+                *ngIf="showMigrateInstance"
+                data-testid="instance-migrate-btn"
+                [disabled]="migrateInstanceDenied"
+                (click)="openMigrationWizard()"
+                [title]="migrateInstanceTooltip"
+                [attr.aria-label]="'cockpit.processDetail.migrateEntry.ariaLabel' | translate">
+          <fa-icon [icon]="faExchangeAlt"></fa-icon>
+        </button>
+
         <!-- Cancel Instance -->
         <button class="toolbar-btn danger"
                 (click)="showCancelDialog = true"
@@ -140,8 +151,22 @@
 
           <!-- Definition Version -->
           <dt>{{ 'cockpit.processDetail.definitionVersion' | translate }}</dt>
-          <dd class="definition-version">
-            {{ processDefinition?.version || '-' }}
+          <dd class="definition-version" [class.definition-version--migrate]="showMigrateInstance">
+            <span class="definition-version-number" data-testid="instance-definition-version">{{ processDefinition?.version || '-' }}</span>
+            <ng-container *ngIf="showMigrateInstance">
+              <span class="migrate-latest-badge" data-testid="instance-latest-badge" *ngIf="!isOnLatestVersion">
+                {{ 'cockpit.processDetail.migrateEntry.latestIs' | translate:{ version: '' + migrationLatestDefinition?.version } }}
+              </span>
+              <!-- Same behaviour as the action bar icon: navigation, disabled state and tooltip -->
+              <a href="" class="migrate-link" data-testid="instance-migrate-link"
+                 [class.migrate-link--disabled]="migrateInstanceDenied"
+                 [attr.aria-disabled]="migrateInstanceDenied ? 'true' : null"
+                 [attr.title]="migrateInstanceTooltip"
+                 (click)="$event.preventDefault(); openMigrationWizard()">
+                <fa-icon [icon]="faExchangeAlt" class="migrate-link-icon"></fa-icon>
+                <span>{{ 'cockpit.processDetail.migrateEntry.link' | translate }}</span>
+              </a>
+            </ng-container>
           </dd>
 
           <!-- Definition ID -->

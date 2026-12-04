@@ -12,15 +12,25 @@
         <p class="section-help">{{ 'migration.confirm.optionsHelp' | translate }}</p>
       </div>
 
+      @if (switchedToSync()) {
+        <div class="async-switched-note" role="status" data-testid="async-switched-to-sync">
+          <fa-icon [icon]="faExclamationTriangle" class="banner-icon"></fa-icon>
+          <span>{{ 'migration.confirm.switchedToSync' | translate }}</span>
+        </div>
+      }
+
       <div class="options-grid">
-        <!-- Option 1: Asynchronous (with Recommended badge) -->
-        <label class="option-tile" [class.option-tile--checked]="asyncMode()">
+        <!-- Option 1: Asynchronous (with Recommended badge); disabled without batch permission -->
+        <label class="option-tile" [class.option-tile--checked]="asyncMode()"
+               [class.option-tile--disabled]="asyncDenied()"
+               [attr.title]="asyncDenied() ? ('migration.confirm.asyncNoPermission' | translate) : null"
+               data-testid="async-option">
           <input
             type="checkbox"
             class="option-checkbox"
             [checked]="asyncMode()"
             (change)="asyncMode.set(!asyncMode())"
-            [disabled]="executing()"
+            [disabled]="executing() || asyncDenied()"
             [attr.aria-label]="'migration.confirm.asynchronous' | translate">
           <div class="option-content">
             <div class="option-header">
@@ -28,6 +38,9 @@
               <span class="option-badge option-badge--recommended">{{ 'migration.confirm.recommended' | translate }}</span>
             </div>
             <p class="option-description">{{ 'migration.confirm.asyncDescription' | translate }}</p>
+            @if (asyncDenied()) {
+              <p class="option-permission-note" data-testid="async-no-permission">{{ 'migration.confirm.asyncNoPermission' | translate }}</p>
+            }
           </div>
         </label>
 

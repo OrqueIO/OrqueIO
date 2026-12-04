@@ -157,6 +157,46 @@
   line-height: 1.5;
 }
 
+/* Asynchronous option without batch permission: disabled, with the reason below the description */
+.option-tile--disabled,
+.option-tile--disabled:hover {
+  cursor: not-allowed;
+  border-color: #e2e8f0;
+  background: #f8fafc;
+}
+
+.option-tile--disabled .option-checkbox {
+  cursor: not-allowed;
+}
+
+.option-tile--disabled .option-title,
+.option-tile--disabled .option-description {
+  opacity: 0.6;
+}
+
+.option-permission-note {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #991b1b;
+  line-height: 1.5;
+}
+
+/* Message shown when the asynchronous mode has been switched to synchronous */
+.async-switched-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 /* ===== SECTION 2: SUMMARY (gray background #fafbfd) ===== */
 .summary-section {
   padding: 28px 36px 36px;

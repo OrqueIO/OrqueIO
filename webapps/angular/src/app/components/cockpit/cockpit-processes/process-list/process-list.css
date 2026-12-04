@@ -300,7 +300,8 @@
 .version-selector {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  /* Same spacing as between the key chip and "Version:" (.definition-info gap) */
+  gap: 0.75rem;
 }
 
 .version-selector label {
@@ -310,6 +311,9 @@
 }
 
 .version-selector select {
+  /* Same height as the header toolbar buttons (.pl-toolbar-btn, 32px) */
+  height: 32px;
+  box-sizing: border-box;
   padding: 0.25rem 0.5rem;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: var(--radius-md);
@@ -631,7 +635,8 @@
 .section-header {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  /* One 12px spacing for the header controls, as between the key chip and "Version:" */
+  gap: 0.75rem;
   padding: 0.75rem 1rem;
   background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
   border-bottom: none;
@@ -1335,7 +1340,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 4px;
+  /* No left padding: the spacing before the envelope is the header gap only */
+  padding: 0 4px 0 0;
   flex-shrink: 0;
 }
 
@@ -1385,4 +1391,25 @@
 .pl-toolbar-btn:focus-visible {
   outline: 2px solid var(--color-info, #3b82f6);
   outline-offset: 2px;
+}
+
+/* Migrate entry point: icon + text variant of the header toolbar button, in .section-actions before the envelope */
+.pl-migrate-wrapper {
+  display: inline-flex;
+}
+
+.pl-toolbar-btn.pl-migrate-btn {
+  width: auto;
+  height: 32px; /* same as .pl-toolbar-btn and the Version select */
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  /* White text and icon on the Correlate (envelope) background: 7.7:1 to 8.8:1 on the header gradient */
+  color: var(--text-inverse, #fff);
+}
+
+/* Disabled: no hover effect; the wrapper span keeps receiving the pointer, so its tooltip stays visible */
+.pl-toolbar-btn.pl-migrate-btn:disabled {
+  pointer-events: none;
 }

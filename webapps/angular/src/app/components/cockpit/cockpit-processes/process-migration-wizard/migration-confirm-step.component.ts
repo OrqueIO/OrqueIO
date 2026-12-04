@@ -5,7 +5,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, of } from 'rxjs';
+import { catchError, forkJoin, of } from 'rxjs';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { faSpinner, faCheck, faTimes, faExclamationTriangle, faArrowRight, faArrowDown, faChevronDown, faChevronUp } from '@fortawesome/free-solid-svg-icons';
 
@@ -19,6 +19,8 @@ import { buildValidationPayload } from './migration-engine-validation.utils';
 import { InstancesStepState } from './migration-instances-step.component';
 import { buildRuntimeProcessInstanceQuery } from './migration-query-converter.utils';
 import { MultiValueFilter } from '../../../../services/cockpit.service';
+import { PermissionService } from '../../../../services/permission.service';
+import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 
 export interface MigrationExecutionResult {
   mode: 'sync' | 'async';
@@ -62,6 +64,7 @@ export class MigrationConfirmStepComponent {
   private processInstanceService = inject(ProcessInstanceService);
   private translateService = inject(TranslateService);
   private destroyRef = inject(DestroyRef);
+  private permissionService = inject(PermissionService);
 
   readonly back = output<ConfirmStepState>();
   readonly next = output<MigrationExecutionResult>();
@@ -88,6 +91,10 @@ export class MigrationConfirmStepComponent {
   readonly asyncMode = signal(true);
   readonly skipCustomListeners = signal(false);
   readonly skipIoMappings = signal(false);
+
+  readonly asyncAllowed = signal<boolean | null>(null);
+  readonly asyncDenied = computed(() => this.asyncAllowed() === false);
+  readonly switchedToSync = signal(false);
 
   readonly executing = signal(false);
   readonly executionError = signal<string | null>(null);
@@ -167,6 +174,34 @@ export class MigrationConfirmStepComponent {
         });
       }
     });
+
+    effect(() => {
+      if (this.asyncDenied() && this.asyncMode()) {
+        untracked(() => {
+          this.asyncMode.set(false);
+          this.switchedToSync.set(true);
+        });
+      }
+    });
+
+    this.checkBatchPermission();
+  }
+
+  private checkBatchPermission(): void {
+    forkJoin([
+      this.permissionService.checkAuthorization('CREATE', RESOURCE_TYPE.BATCH),
+      this.permissionService.checkAuthorization('CREATE_BATCH_MIGRATE_PROCESS_INSTANCES', RESOURCE_TYPE.BATCH)
+    ])
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(([create, createBatchMigrate]) => {
+        if (create === true || createBatchMigrate === true) {
+          this.asyncAllowed.set(true);
+        } else if (create === false && createBatchMigrate === false) {
+          this.asyncAllowed.set(false);
+        } else {
+          this.asyncAllowed.set(null);
+        }
+      });
   }
 
   onBack(): void {

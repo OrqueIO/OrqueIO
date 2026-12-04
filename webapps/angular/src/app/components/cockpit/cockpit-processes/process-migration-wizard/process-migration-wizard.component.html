@@ -40,6 +40,62 @@
         </app-batch-wizard-stepper>
       </div>
 
+      @if (entryBackLink(); as back) {
+        <div class="entry-back">
+          <a class="entry-back-link" data-testid="migration-entry-back"
+             [routerLink]="back.commands" [queryParams]="back.queryParams">
+            &larr; {{ (back.from === 'instance' ? 'migration.entryPoint.backToInstance' : 'migration.entryPoint.backToProcess') | translate }}
+          </a>
+        </div>
+      }
+
+      @if (currentStep() === 1 && entryWarning(); as warningKey) {
+        <div class="entry-warning" role="alert" data-testid="migration-entry-warning">
+          <fa-icon [icon]="faExclamationTriangle" class="entry-warning-icon"></fa-icon>
+          <span class="fallback-banner-message">{{ warningKey | translate }}</span>
+          <button
+            type="button"
+            class="fallback-banner-close"
+            (click)="dismissEntryWarning()"
+            [attr.aria-label]="'migration.fallbackBanner.dismiss' | translate">
+            &#x2715;
+          </button>
+        </div>
+      }
+
+      @if (currentStep() === 1 && migratePermissionMessage(); as permissionMessage) {
+        <div class="entry-warning migration-permission-error" role="alert" data-testid="migration-permission-error">
+          <fa-icon [icon]="faExclamationTriangle" class="entry-warning-icon"></fa-icon>
+          <span class="fallback-banner-message">{{ permissionMessage }}</span>
+        </div>
+      }
+
+      @if (showEntryBanner() && entryContext(); as ctx) {
+        <div class="fallback-banner" role="status" data-testid="migration-entry-banner">
+          <svg class="fallback-banner-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none"/>
+            <text x="12" y="16" text-anchor="middle" font-size="14" font-weight="bold" fill="currentColor">i</text>
+          </svg>
+          <span class="fallback-banner-message">
+            @if (ctx.from === 'instance') {
+              {{ 'migration.entryPoint.openedFromInstance' | translate:{ instanceId: ctx.instanceId || '', name: ctx.name, version: '' + ctx.sourceVersion } }}
+            } @else {
+              {{ 'migration.entryPoint.openedFromProcess' | translate:{ name: ctx.name, version: '' + ctx.sourceVersion } }}
+            }
+            @if (ctx.targetDefinitionId) {
+              {{ 'migration.entryPoint.targetLatest' | translate:{ version: '' + ctx.latestVersion } }}
+            } @else {
+              <strong>{{ 'migration.entryPoint.selectTarget' | translate }}</strong>
+            }
+            @if (ctx.instanceId) {
+              {{ 'migration.entryPoint.instancePreselected' | translate }}
+            }
+            <a href="" class="entry-change-link" data-testid="migration-entry-change"
+               (click)="$event.preventDefault(); focusEntrySelectors()">{{ 'migration.entryPoint.change' | translate }}</a>
+          </span>
+        </div>
+      }
+
       @if (currentStep() === 1 && showFallbackBanner()) {
         <div class="fallback-banner" role="status">
           <svg class="fallback-banner-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">

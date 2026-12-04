@@ -16,9 +16,12 @@ import { NavMenuService } from '../../../../services/nav-menu.service';
 import { CockpitService, ActivityStatistics, MultiValueFilter } from '../../../../services/cockpit.service';
 import { ProcessDefinitionService, ProcessDefinition } from '../../../../services/process-definition.service';
 import { MigrationService } from '../../../../services/migration.service';
+import { PermissionService } from '../../../../services/permission.service';
+import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 import { MigrationPlanDto, MigrationPlanReportDto, MigrationInstructionDto } from '../../../../services/migration.model';
 import { calculateMigrationBadges } from '../../../../services/migration-badge.utils';
 import { TranslatePipe } from '../../../../i18n/translate.pipe';
+import { TranslateService } from '../../../../i18n/translate.service';
 import { BatchWizardStepperComponent, WizardStep } from '../../cockpit-batch/batch-wizard-stepper/batch-wizard-stepper';
 import { BpmnViewerComponent, ActivityBadge } from '../../../../shared/bpmn-viewer/bpmn-viewer';
 import { MigrationArrowsComponent, RouteParams } from './migration-arrows.component';
@@ -38,6 +41,29 @@ import { MigrationValidationService } from './migration-validation.service';
 import { parseInstructionReports, findInstructionFailuresWithBody } from '../../../../services/migration-validation.utils';
 
 type LoadingState = 'idle' | 'loading' | 'loaded' | 'error';
+
+interface MigrationEntryContext {
+  from: 'process' | 'instance';
+  name: string;
+  sourceDefinitionId: string;
+  sourceVersion: number;
+  targetDefinitionId: string | null;
+  latestVersion: number;
+  instanceId: string | null;
+  instanceCriteria: MultiValueFilter[] | null;
+}
+
+interface MigrationEntryBackLink {
+  from: 'process' | 'instance';
+  commands: string[];
+  queryParams?: Record<string, string>;
+}
+
+interface MigratePermissionState {
+  sourceId: string;
+  targetId: string;
+  missing: ProcessDefinition[];
+}
 
 const ENABLE_CONNECTION_EDITOR_SPIKE = false;
 
@@ -78,6 +104,8 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   private processDefinitionService = inject(ProcessDefinitionService);
   private migrationService = inject(MigrationService);
   private cdr = inject(ChangeDetectorRef);
+  private permissionService = inject(PermissionService);
+  private translateService = inject(TranslateService);
   undoToastService = inject(MigrationUndoToastService);
   validationService = inject(MigrationValidationService);
 
@@ -109,7 +137,60 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
   showFallbackBanner = signal(false);
 
+  entryFrom = signal<'process' | 'instance' | null>(null);
+  entryInstanceId = signal<string | null>(null);
+  entryContext = signal<MigrationEntryContext | null>(null);
+  entryBackLink = signal<MigrationEntryBackLink | null>(null);
+  entryWarning = signal<string | null>(null);
+
+  showEntryBanner = computed(() => {
+    const ctx = this.entryContext();
+    return !!ctx
+      && this.currentStep() === 1
+      && this.sourceDefinitionId() === ctx.sourceDefinitionId
+      && this.targetDefinitionId() === ctx.targetDefinitionId;
+  });
+
+  private readonly entryInstanceFilterReset = effect(() => {
+    const ctx = this.entryContext();
+    const sourceId = this.sourceDefinitionId();
+    if (ctx?.instanceCriteria && sourceId !== ctx.sourceDefinitionId) {
+      untracked(() => {
+        if (this.linkFilterCriteria() === ctx.instanceCriteria) {
+          this.linkFilterCriteria.set(null);
+        }
+      });
+    }
+  });
+
   private allDefinitions = signal<ProcessDefinition[]>([]);
+
+  readonly migratePermission = signal<MigratePermissionState | null>(null);
+
+  private readonly migratePermissionCheck = effect(() => {
+    const sourceId = this.sourceDefinitionId();
+    const targetId = this.targetDefinitionId();
+    untracked(() => this.checkMigratePermission(sourceId, targetId));
+  });
+
+  readonly migratePermissionMessage = computed<string | null>(() => {
+    const state = this.migratePermission();
+    if (!state || state.missing.length === 0
+      || state.sourceId !== this.sourceDefinitionId() || state.targetId !== this.targetDefinitionId()) {
+      return null;
+    }
+    const defs = this.allDefinitions();
+    const label = (id: string): string => {
+      const def = defs.find(d => d.id === id);
+      return def ? `${def.name || def.key} v${def.version}` : id;
+    };
+    const definitions = [...new Set(state.missing.map(d => d.name || d.key))].join(', ');
+    return this.translateService.instant('migration.permission.missing', {
+      source: label(state.sourceId),
+      target: label(state.targetId),
+      definitions
+    });
+  });
 
   // Available unique keys sorted
   availableKeys = computed(() => {
@@ -347,6 +428,10 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       return 'migration.sourceDifferentFromTarget';
     }
 
+    if (this.migratePermissionMessage()) {
+      return 'migration.permission.missing';
+    }
+
     if (loadingState === 'loading' || planLoading) {
       return 'migration.loading';
     }
@@ -375,6 +460,10 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
   detailedDisabledReason = computed<string | null>(() => {
     const reason = this.setVariablesDisabledReason();
+
+    if (reason === 'migration.permission.missing') {
+      return this.migratePermissionMessage();
+    }
 
     if (reason !== 'migration.fixInvalidMappings' && reason !== 'migration.unmappedActivitiesWithInstances') {
       return null;
@@ -675,6 +764,15 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
 
       this.linkVnIgnoreCase.set(params['vnIgnoreCase'] === 'true');
       this.linkVvIgnoreCase.set(params['vvIgnoreCase'] === 'true');
+
+      const fromParam = params['from'];
+      if (fromParam === 'process' || fromParam === 'instance') {
+        this.entryFrom.set(fromParam);
+        const instanceIdParam = params['instanceId'];
+        if (instanceIdParam && typeof instanceIdParam === 'string') {
+          this.entryInstanceId.set(instanceIdParam);
+        }
+      }
     } catch (error) {
       console.warn('Failed to parse URL params, ignoring:', error);
     }
@@ -703,6 +801,11 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   }
 
   private applyUrlPreFill(): void {
+    if (this.entryFrom()) {
+      this.applyEntryPointPreFill();
+      return;
+    }
+
     const restoreId = this.linkRestoreId();
 
     if (restoreId) {
@@ -758,6 +861,125 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     }
 
     this.cdr.markForCheck();
+  }
+
+
+  private applyEntryPointPreFill(): void {
+    const from = this.entryFrom()!;
+    const allDefs = this.allDefinitions();
+    const sourceId = this.linkSourceDefId();
+    const targetId = this.linkTargetDefId();
+    const instanceId = from === 'instance' ? this.entryInstanceId() : null;
+
+    const sourceDef = sourceId ? allDefs.find(d => d.id === sourceId) ?? null : null;
+    const fallbackKey = sourceDef?.key ?? (sourceId ? sourceId.split(':')[0] : '');
+    this.entryBackLink.set(this.buildEntryBackLink(from, fallbackKey, sourceDef?.id ?? null, instanceId));
+
+    if (!sourceDef) {
+      this.entryWarning.set('migration.entryPoint.warning.source');
+      return;
+    }
+
+    const targetDef = targetId
+      ? allDefs.find(d => d.id === targetId && d.key === sourceDef.key) ?? null
+      : null;
+    if (targetId && !targetDef) {
+      this.entryWarning.set('migration.entryPoint.warning.target');
+      return;
+    }
+
+    if (from === 'instance' && !instanceId) {
+      this.entryWarning.set('migration.entryPoint.warning.instance');
+      return;
+    }
+
+    forkJoin({
+      allowed: this.permissionService.isAuthorized('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, sourceDef.key),
+      instance: instanceId ? this.cockpitService.getProcessInstance(instanceId) : of(null)
+    })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(({ allowed, instance }) => {
+        if (!allowed) {
+          this.entryWarning.set('migration.entryPoint.warning.forbidden');
+          this.cdr.markForCheck();
+          return;
+        }
+        if (instanceId) {
+          const running = instance?.state === 'ACTIVE' || instance?.state === 'SUSPENDED';
+          if (!instance || !running || instance.processDefinitionId !== sourceDef.id) {
+            this.entryWarning.set('migration.entryPoint.warning.instance');
+            this.cdr.markForCheck();
+            return;
+          }
+        }
+        if (this.sourceKey() || this.targetKey()) {
+          return;
+        }
+
+        this.sourceKey.set(sourceDef.key);
+        this.onSourceVersionChange(sourceDef.version);
+        if (targetDef) {
+          this.targetKey.set(targetDef.key);
+          this.onTargetVersionChange(targetDef.version);
+        }
+
+        let instanceCriteria: MultiValueFilter[] | null = null;
+        if (instanceId) {
+          instanceCriteria = [{ field: 'instanceId', values: [instanceId] }];
+          this.linkFilterCriteria.set(instanceCriteria);
+          this.instancesStepState.set({
+            mode: 'instance',
+            processInstanceIds: [instanceId],
+            totalCount: 1,
+            label: ''
+          });
+        }
+
+        const tenantId = sourceDef.tenantId ?? null;
+        const latestVersion = allDefs
+          .filter(d => d.key === sourceDef.key && (d.tenantId ?? null) === tenantId)
+          .reduce((max, d) => Math.max(max, d.version), sourceDef.version);
+
+        this.entryContext.set({
+          from,
+          name: sourceDef.name || sourceDef.key,
+          sourceDefinitionId: sourceDef.id,
+          sourceVersion: sourceDef.version,
+          targetDefinitionId: targetDef?.id ?? null,
+          latestVersion,
+          instanceId,
+          instanceCriteria
+        });
+        this.cdr.markForCheck();
+      });
+  }
+
+  private buildEntryBackLink(
+    from: 'process' | 'instance',
+    key: string,
+    sourceDefinitionId: string | null,
+    instanceId: string | null
+  ): MigrationEntryBackLink | null {
+    if (from === 'instance') {
+      return instanceId ? { from, commands: ['/cockpit/processes/instance', instanceId] } : null;
+    }
+    if (!key) return null;
+    return {
+      from,
+      commands: ['/cockpit/processes', key, 'instances'],
+      queryParams: sourceDefinitionId ? { definitionId: sourceDefinitionId } : undefined
+    };
+  }
+
+  dismissEntryWarning(): void {
+    this.entryWarning.set(null);
+  }
+
+  focusEntrySelectors(): void {
+    const select = (typeof document !== 'undefined')
+      ? document.getElementById(this.entryContext()?.targetDefinitionId ? 'sourceKey' : 'targetKey')
+      : null;
+    select?.focus();
   }
 
   /**
@@ -985,6 +1207,42 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.variables.set([]);
     this.instancesStepState.set(null);
     this.confirmStepState.set(null);
+    this.restoreEntryInstancePreselection();
+  }
+
+  private checkMigratePermission(sourceId: string | null, targetId: string | null): void {
+    this.migratePermission.set(null);
+    if (!sourceId || !targetId) return;
+    const defs = this.allDefinitions();
+    const source = defs.find(d => d.id === sourceId);
+    const target = defs.find(d => d.id === targetId);
+    if (!source || !target) return;
+
+    const check = (def: ProcessDefinition) =>
+      this.permissionService.checkAuthorization('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, def.key);
+    forkJoin([check(source), check(target)])
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(([sourceAllowed, targetAllowed]) => {
+        if (this.sourceDefinitionId() !== sourceId || this.targetDefinitionId() !== targetId) return;
+        const missing: ProcessDefinition[] = [];
+        if (sourceAllowed === false) missing.push(source);
+        if (targetAllowed === false) missing.push(target);
+        this.migratePermission.set({ sourceId, targetId, missing });
+      });
+  }
+
+
+  private restoreEntryInstancePreselection(): void {
+    const ctx = this.entryContext();
+    if (!ctx?.instanceId || !ctx.instanceCriteria) return;
+    if (this.sourceDefinitionId() !== ctx.sourceDefinitionId) return;
+    if (this.linkFilterCriteria() !== ctx.instanceCriteria) return;
+    this.instancesStepState.set({
+      mode: 'instance',
+      processInstanceIds: [ctx.instanceId],
+      totalCount: 1,
+      label: ''
+    });
   }
 
 

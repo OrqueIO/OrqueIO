@@ -188,6 +188,19 @@
               </div>
               <!-- Actions group (same visual as Instance view toolbar) -->
               <div class="section-actions" *ngIf="processDefinition">
+                <!-- Migrate entry point, independent of the version selector (also shown for a single version).
+                     The wrapper carries the tooltip so it also shows when the button is disabled. -->
+                <span class="pl-migrate-wrapper" *ngIf="showMigrateButton" [title]="migrateButtonTooltip">
+                  <button type="button"
+                          class="pl-toolbar-btn pl-toolbar-btn--info pl-migrate-btn"
+                          data-testid="process-migrate-btn"
+                          [disabled]="migrateButtonDisabled"
+                          [attr.aria-label]="migrateButtonTooltip"
+                          (click)="openMigrationWizard()">
+                    <fa-icon [icon]="faExchangeAlt"></fa-icon>
+                    <span>{{ 'cockpit.processes.migrateEntry.button' | translate }}</span>
+                  </button>
+                </span>
                 <button class="pl-toolbar-btn pl-toolbar-btn--info"
                         (click)="openCorrelateMessage()"
                         [title]="'cockpit.batchOps.correlate.label' | translate"
