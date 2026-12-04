@@ -1928,3 +1928,63 @@
   background: var(--color-gray-400);
 }
 
+
+/* Copy filter link / saved filters: same buttons as step 3 of the migration */
+.search-filter-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.search-filter-actions .filter-action-btn {
+  background: none;
+  border: none;
+  padding: 6px;
+  cursor: pointer;
+  color: #64748b;
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.search-filter-actions .filter-action-btn:hover {
+  color: #475569;
+  background-color: #f1f5f9;
+}
+
+.search-filter-actions .filter-action-btn:focus-visible {
+  outline: 2px solid var(--color-primary, #1976d2);
+  outline-offset: 2px;
+}
+
+.saved-filters-wrapper {
+  position: relative;
+}
+
+.saved-filters-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1000;
+}
+
+.search-filter-status {
+  font-size: 13px;
+  color: #15803d;
+  margin-right: 8px;
+}
+
+.search-filter-status--error {
+  color: #b91c1c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-filter-actions .filter-action-btn {
+    transition: none;
+  }
+}

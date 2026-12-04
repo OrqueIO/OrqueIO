@@ -15,6 +15,7 @@ import { ProcessInstanceService } from '../../../../services/process-instance.se
 import { MigrationService } from '../../../../services/migration.service';
 import { PermissionService } from '../../../../services/permission.service';
 import { TranslateService } from '../../../../i18n/translate.service';
+import { AuthService } from '../../../../services/auth';
 import { initTestEnvironment } from '../../../../testing/test-utils';
 import { readFileSync } from 'fs';
 import { MIGRATION_WIZARD_PATH } from './migration-instances-step.component';
@@ -413,8 +414,9 @@ describe('ProcessMigrationWizardComponent - opening a shared filter link', () =>
     });
   });
 
-  describe('saved filters ("Save current filter", key cockpit-saved-filters) are not touched', () => {
+  describe('saved filters ("Save current filter") survive the shared links', () => {
     const SAVED_FILTERS_KEY = 'cockpit-saved-filters';
+    const USER_KEY = 'cockpit-saved-filters:default:demo';
     const goldCriteria = [
       { field: 'businessKey', values: ['GOLD'] },
       { field: 'stateActive', values: [] }
@@ -428,6 +430,7 @@ describe('ProcessMigrationWizardComponent - opening a shared filter link', () =>
     const storedValue = JSON.stringify(savedFilters);
 
     beforeEach(() => {
+      (TestBed.inject(AuthService) as any).updateAuthentication({ name: 'demo', authorizedApps: ['cockpit'] });
       localStorage.setItem(SAVED_FILTERS_KEY, storedValue);
       localStorage.setItem('migration-wizard-link:old-1', JSON.stringify({ createdAt: '2026-11-01T00:00:00.000Z' }));
       localStorage.setItem('migration-wizard-link:old-2', 'not even json');
@@ -485,7 +488,15 @@ describe('ProcessMigrationWizardComponent - opening a shared filter link', () =>
         expect.any(Number)
       );
       expect(step3().statusMessage()).toEqual({ type: 'success', text: en['migration.instances.filterLoaded'] });
-      expect(localStorage.getItem(SAVED_FILTERS_KEY)).toBe(storedValue);
+
+      // The filters of the old shared key now belong to the user (common format), nothing lost
+      expect(localStorage.getItem(SAVED_FILTERS_KEY)).toBeNull();
+      expect(JSON.parse(localStorage.getItem(USER_KEY)!).filters).toEqual([
+        expect.objectContaining({
+          name: 'Gold customers',
+          criteria: [{ field: 'businessKey', values: ['GOLD'] }, { field: 'state', values: ['active'] }]
+        })
+      ]);
     });
   });
 });

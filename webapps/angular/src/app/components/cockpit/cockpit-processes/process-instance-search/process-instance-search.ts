@@ -3,7 +3,7 @@ import {
   Component, OnInit, OnDestroy, DestroyRef, inject,
   ChangeDetectionStrategy, ChangeDetectorRef, HostListener
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { CommonModule, DOCUMENT, Location } from '@angular/common';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { forkJoin, Subject, EMPTY } from 'rxjs';
@@ -15,7 +15,7 @@ import {
   faPlayCircle, faEye, faPlus, faTimes, faPauseCircle, faTimesCircle,
   faFilter, faChevronLeft, faChevronRight, faChevronDown, faChevronUp,
   faKey, faHashtag, faCircleDot, faCalendarAlt, faCode, faRotateLeft, faCheck, faSitemap, faCodeBranch,
-  faSquareMinus, faSquareCheck
+  faSquareMinus, faSquareCheck, faLink, faSave
 } from '@fortawesome/free-solid-svg-icons';
 import { faSquare } from '@fortawesome/free-regular-svg-icons';
 
@@ -66,6 +66,11 @@ import { BatchOperationDef } from '../../cockpit-batch/batch-operation-list/batc
 import { SEARCH_PRESELECTION_SESSION_KEY, SearchMovePreselection, BATCH_OPS_MODIFY_SIGNAL_KEY } from '../modify-tab/select-instances-dialog';
 import { SearchInstancesStateService, BATCH_RETURN_ORIGINS } from '../../../../services/search-instances-state.service';
 import { NavigationHistoryService } from '../../../../services/navigation-history.service';
+import {
+  SavedFiltersMenuComponent, AppliedSavedFilter
+} from '../../../../shared/saved-filters/saved-filters-menu.component';
+
+export const SEARCH_INSTANCES_PATH = '/cockpit/processes/search';
 
 @Component({
   selector: 'app-process-instance-search',
@@ -77,7 +82,8 @@ import { NavigationHistoryService } from '../../../../services/navigation-histor
     FontAwesomeModule,
     CockpitHeaderComponent,
     TranslatePipe,
-    MultiValueChipInputComponent
+    MultiValueChipInputComponent,
+    SavedFiltersMenuComponent
   ],
   templateUrl: './process-instance-search.html',
   styleUrls: ['./process-instance-search.css'],
@@ -93,6 +99,8 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
   private translateService = inject(TranslateService);
   private searchStateService = inject(SearchInstancesStateService);
   private navigationHistoryService = inject(NavigationHistoryService);
+  private location = inject(Location);
+  private document = inject(DOCUMENT);
 
   // Icons
   faSpinner = faSpinner;
@@ -122,6 +130,8 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
   faSquare = faSquare;
   faSquareMinus = faSquareMinus;
   faSquareCheck = faSquareCheck;
+  faLink = faLink;
+  faSave = faSave;
 
   breadcrumbs: BreadcrumbItem[] = [
     { label: 'Processes', translateKey: 'cockpit.menu.processes' }
@@ -189,6 +199,18 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
   private readonly searchRequest$ = new Subject<boolean>();
 
+  /**
+   * Criteria of the last search launched (Search button, Enter, saved filter, link, return from a
+   * batch operation). "Copy filter link" shares these, not the pills edited since.
+   */
+  appliedPills: MultiValueFilter[] = [];
+  appliedVariableNamesIgnoreCase = false;
+  appliedVariableValuesIgnoreCase = false;
+
+  showSavedFiltersMenu = false;
+  statusMessage: { type: 'success' | 'error'; text: string } | null = null;
+  private statusMessageTimeout: ReturnType<typeof setTimeout> | null = null;
+
   ngOnInit(): void {
     this.navMenuService.setMenuItems(COCKPIT_MENU_ITEMS, COCKPIT_MORE_MENU_ITEMS);
     this.loadPageSize();
@@ -246,6 +268,10 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.navMenuService.clearMenuItems();
+    if (this.statusMessageTimeout) {
+      clearTimeout(this.statusMessageTimeout);
+      this.statusMessageTimeout = null;
+    }
   }
 
   /**
@@ -325,7 +351,7 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
             this.selectedInstanceMetadataCache.clear();
           }
 
-          const reason = criteriaMatch ? 'init-url' : 'init-default';
+          this.markCriteriaApplied();
           this.searchLoading = true;
           this.searchExecuted = true;
           this.searchError = false;
@@ -364,6 +390,7 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
       // Execute search if criteria exist (with init-restore reason to preserve selection)
       if (this.activePills.length > 0) {
+        this.markCriteriaApplied();
         this.searchLoading = true;
         this.searchExecuted = true;
         this.searchError = false;
@@ -507,6 +534,10 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
   @HostListener('document:click', ['$event'])
   onDocumentClick(event: Event): void {
     const target = event.target as HTMLElement;
+    if (this.showSavedFiltersMenu && !target.closest('.saved-filters-wrapper')) {
+      this.showSavedFiltersMenu = false;
+      this.cdr.markForCheck();
+    }
     if (this.showBatchOpsDropdown && !target.closest('.batch-ops-dropdown-wrapper')) {
       this.showBatchOpsDropdown = false;
       this.cdr.markForCheck();
@@ -1178,6 +1209,7 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
       this.confirmCriterion();
     }
     if (this.activePills.length === 0) return;
+    this.markCriteriaApplied();
     this.searchLoading = true;
     this.searchExecuted = true;
     this.searchError = false;
@@ -1229,6 +1261,9 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
   clearSearch(): void {
     this.activePills = [];
+    this.appliedPills = [];
+    this.appliedVariableNamesIgnoreCase = false;
+    this.appliedVariableValuesIgnoreCase = false;
     this.searchResults = [];
     this.searchResultsCount = 0;
     this.searchExecuted = false;
@@ -1681,5 +1716,87 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
   trackByInstanceId(_index: number, instance: ProcessInstance): string {
     return instance.id;
+  }
+
+  private markCriteriaApplied(): void {
+    this.appliedPills = JSON.parse(JSON.stringify(this.activePills)) as MultiValueFilter[];
+    this.appliedVariableNamesIgnoreCase = this.variableNamesIgnoreCase;
+    this.appliedVariableValuesIgnoreCase = this.variableValuesIgnoreCase;
+  }
+
+
+  async copyFilterLink(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(this.buildFilterUrl());
+      this.showStatusMessage('success', this.translateService.instant('migration.instances.linkCopied'));
+    } catch {
+      this.showStatusMessage('error', this.translateService.instant('migration.instances.linkCopyFailed'));
+    }
+  }
+
+  buildFilterUrl(): string {
+    const queryParams: Record<string, string> = {};
+    if (this.appliedPills.length > 0) {
+      queryParams['criteria'] = JSON.stringify(this.appliedPills);
+      if (this.appliedVariableNamesIgnoreCase) {
+        queryParams['vnIgnoreCase'] = 'true';
+      }
+      if (this.appliedVariableValuesIgnoreCase) {
+        queryParams['vvIgnoreCase'] = 'true';
+      }
+    }
+    const tree = this.router.createUrlTree([SEARCH_INSTANCES_PATH], { queryParams });
+    const path = this.location.prepareExternalUrl(this.router.serializeUrl(tree));
+    return new URL(path, this.document.location.origin).href;
+  }
+
+
+  toggleSavedFiltersMenu(event?: Event): void {
+    event?.stopPropagation();
+    this.showSavedFiltersMenu = !this.showSavedFiltersMenu;
+    this.cdr.markForCheck();
+  }
+
+  closeSavedFiltersMenu(): void {
+    if (this.showSavedFiltersMenu) {
+      this.showSavedFiltersMenu = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  onFilterSaved(): void {
+    this.showStatusMessage('success', this.translateService.instant('migration.instances.filterSaved'));
+  }
+
+  onFilterDeleted(): void {
+    this.showStatusMessage('success', this.translateService.instant('migration.instances.filterDeleted'));
+  }
+
+  onFilterLoaded(applied: AppliedSavedFilter): void {
+    this.showSavedFiltersMenu = false;
+    if (applied.criteria.length === 0) {
+      this.showStatusMessage('error', this.translateService.instant('migration.instances.filterEmpty'));
+      return;
+    }
+    this.cancelCriterion();
+    this.activePills = applied.criteria;
+    this.variableNamesIgnoreCase = applied.variableNamesIgnoreCase;
+    this.variableValuesIgnoreCase = applied.variableValuesIgnoreCase;
+    this.syncCriteriaToUrl();
+    this.executeSearch();
+    this.showStatusMessage('success', this.translateService.instant('migration.instances.filterLoaded'));
+  }
+
+  private showStatusMessage(type: 'success' | 'error', text: string): void {
+    if (this.statusMessageTimeout) {
+      clearTimeout(this.statusMessageTimeout);
+    }
+    this.statusMessage = { type, text };
+    this.cdr.markForCheck();
+    this.statusMessageTimeout = setTimeout(() => {
+      this.statusMessage = null;
+      this.statusMessageTimeout = null;
+      this.cdr.markForCheck();
+    }, 3000);
   }
 }

@@ -609,6 +609,52 @@
               <fa-icon [icon]="faRotateLeft"></fa-icon>
               {{ 'cockpit.processes.globalSearch.clearBtn' | translate }}
             </button>
+
+            <!-- Copy filter link / saved filters (same buttons as step 3 of the migration) -->
+            <div class="search-filter-actions">
+              @if (statusMessage; as msg) {
+                <span class="search-filter-status"
+                      [class.search-filter-status--error]="msg.type === 'error'"
+                      role="status"
+                      aria-live="polite">{{ msg.text }}</span>
+              }
+              <button
+                type="button"
+                class="filter-action-btn"
+                (click)="copyFilterLink()"
+                data-testid="search-copy-filter-link"
+                [attr.aria-label]="'migration.instances.copyFilterLink' | translate"
+                [attr.aria-description]="'cockpit.processes.globalSearch.copyFilterLinkTooltip' | translate"
+                [title]="'cockpit.processes.globalSearch.copyFilterLinkTooltip' | translate">
+                <fa-icon [icon]="faLink"></fa-icon>
+              </button>
+              <div class="saved-filters-wrapper">
+                <button
+                  type="button"
+                  class="filter-action-btn"
+                  data-testid="search-saved-filters"
+                  (click)="toggleSavedFiltersMenu($event)"
+                  [attr.aria-label]="'migration.instances.saveFilter' | translate"
+                  [title]="'migration.instances.saveFilter' | translate"
+                  [attr.aria-expanded]="showSavedFiltersMenu">
+                  <fa-icon [icon]="faSave"></fa-icon>
+                </button>
+                @if (showSavedFiltersMenu) {
+                  <div class="saved-filters-dropdown">
+                    <app-saved-filters-menu
+                      [screen]="'search'"
+                      [currentCriteria]="activePills"
+                      [variableNamesIgnoreCase]="variableNamesIgnoreCase"
+                      [variableValuesIgnoreCase]="variableValuesIgnoreCase"
+                      (close)="closeSavedFiltersMenu()"
+                      (filterSaved)="onFilterSaved()"
+                      (filterLoaded)="onFilterLoaded($event)"
+                      (filterDeleted)="onFilterDeleted()">
+                    </app-saved-filters-menu>
+                  </div>
+                }
+              </div>
+            </div>
           </div>
 
         </div>

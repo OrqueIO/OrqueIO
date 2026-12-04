@@ -36,6 +36,9 @@
           [excludedCriteria]="['processDefinition', 'startedAfter', 'startedBefore', 'withJobsRetrying']"
           [availableActivities]="availableActivities()"
           [showWithJobsRetrying]="false"
+          [singleValueCriteria]="['businessKey']"
+          [initialVariableNamesIgnoreCase]="vnIgnoreCase()"
+          [initialVariableValuesIgnoreCase]="vvIgnoreCase()"
           (criteriaChange)="onFilterChange($event)">
         </app-instance-filter-panel>
 
@@ -95,7 +98,10 @@
                      [style.left.px]="saveMenuPosition()?.left ?? 0"
                      [style.max-height.px]="saveMenuPosition()?.maxHeight">
                   <app-saved-filters-menu
+                    [screen]="'migration'"
                     [currentCriteria]="filterCriteria()"
+                    [variableNamesIgnoreCase]="vnIgnoreCase()"
+                    [variableValuesIgnoreCase]="vvIgnoreCase()"
                     [processDefinitionId]="sourceDefinitionId()"
                     (close)="closeNewSaveMenu()"
                     (filterSaved)="onFilterSaved($event)"
@@ -166,10 +172,17 @@
       </div>
     }
 
-    <!-- Empty state -->
+    <!-- Empty state: same summary as the pagination ("Showing 0 of 0") and the reason -->
     @if (!loading() && !error() && instances().length === 0) {
-      <div class="empty-state">
-        {{ 'migration.instances.noRunningInstancesFound' | translate }}
+      <div class="empty-summary" data-testid="instances-empty-summary">
+        {{ 'SHOWING' | translate }} 0 {{ 'OF' | translate }} 0
+      </div>
+      <div class="empty-state" role="status" data-testid="instances-empty-state">
+        @if (filterCriteria().length > 0) {
+          {{ 'migration.instances.noMatchingInstances' | translate }}
+        } @else {
+          {{ 'migration.instances.noRunningInstancesFound' | translate }}
+        }
       </div>
     }
 

@@ -14,7 +14,8 @@
         class="menu-input"
         [placeholder]="'migration.instances.filterNamePlaceholder' | translate"
         [value]="filterNameInput()"
-        (input)="filterNameInput.set($any($event.target).value)"
+        (input)="onNameInput($any($event.target).value)"
+        (keydown.enter)="saveFilter(); $event.stopPropagation()"
         (keydown.escape)="onEscape()"
         #filterInput>
       <button
@@ -27,6 +28,29 @@
         {{ 'migration.instances.save' | translate }}
       </button>
     </div>
+
+    @if (filterToReplace(); as existingName) {
+      <!-- Name already used: replace only after confirmation -->
+      <div class="menu-replace-confirm" role="alert">
+        <span class="menu-replace-confirm-text">
+          {{ 'savedFilters.replaceConfirm' | translate: { name: existingName } }}
+        </span>
+        <div class="menu-filter-confirm-actions">
+          <button
+            type="button"
+            class="menu-btn menu-btn-cancel"
+            (click)="cancelReplace()">
+            {{ 'migration.instances.cancel' | translate }}
+          </button>
+          <button
+            type="button"
+            class="menu-btn menu-btn-replace"
+            (click)="confirmReplace()">
+            {{ 'savedFilters.replace' | translate }}
+          </button>
+        </div>
+      </div>
+    }
   </div>
 
   <!-- Divider -->
@@ -39,7 +63,7 @@
       <span class="menu-badge">{{ filterCount() }}</span>
     </div>
 
-    @if (savedFilters().length === 0) {
+    @if (rows().length === 0) {
       <!-- Empty state -->
       <div class="menu-empty-state">
         {{ 'migration.instances.noSavedFiltersYet' | translate }}
@@ -47,12 +71,12 @@
     } @else {
       <!-- Filters list -->
       <div class="menu-filters-list">
-        @for (filter of savedFilters(); track filter.name) {
-          @if (filterToDelete() && filterToDelete()!.name === filter.name) {
+        @for (row of rows(); track row.filter.name) {
+          @if (isPendingDelete(row.filter)) {
             <!-- Delete confirmation -->
             <div class="menu-filter-confirm">
               <span class="menu-filter-confirm-text">
-                {{ 'migration.instances.deleteFilterConfirm' | translate: { name: filter.name } }}
+                {{ 'migration.instances.deleteFilterConfirm' | translate: { name: row.filter.name } }}
               </span>
               <div class="menu-filter-confirm-actions">
                 <button
@@ -71,19 +95,23 @@
               </div>
             </div>
           } @else {
-            <!-- Normal filter row -->
+            <!-- Normal filter row; greyed when this screen cannot apply all its criteria -->
             <div class="menu-filter-row">
               <button
                 type="button"
                 class="menu-filter-load-btn"
-                (click)="loadFilter(filter)">
-                {{ filter.name }}
+                [class.menu-filter-load-btn--unavailable]="!row.available"
+                [attr.aria-disabled]="row.available ? null : 'true'"
+                [attr.title]="row.unavailableReason"
+                [attr.aria-description]="row.unavailableReason"
+                (click)="loadFilter(row)">
+                {{ row.filter.name }}
               </button>
               <button
                 type="button"
                 class="menu-filter-delete-btn"
-                (click)="showDeleteConfirmation(filter, $event)"
-                [attr.aria-label]="'migration.instances.deleteFilterAriaLabel' | translate: { name: filter.name }">
+                (click)="showDeleteConfirmation(row.filter, $event)"
+                [attr.aria-label]="'migration.instances.deleteFilterAriaLabel' | translate: { name: row.filter.name }">
                 <fa-icon [icon]="faTrash"></fa-icon>
               </button>
             </div>

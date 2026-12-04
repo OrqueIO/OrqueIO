@@ -22,10 +22,12 @@ import { ProcessDefinitionService } from '../../../../services/process-definitio
 import { ProcessInstanceService } from '../../../../services/process-instance.service';
 import { InstanceFilterPanelComponent, FilterPanelChange } from '../../../../shared/instance-filter-panel/instance-filter-panel';
 import { PaginationComponent, PageChangeEvent } from '../../../../shared/pagination/pagination';
-import { SavedFiltersMenuComponent, SavedFilter } from './saved-filters-menu.component';
+import {
+  SavedFiltersMenuComponent, SavedFilter, AppliedSavedFilter
+} from '../../../../shared/saved-filters/saved-filters-menu.component';
 import { BpmnElement } from '../../../../shared/bpmn-viewer/bpmn-viewer';
 import { CamDatePipe } from '../../../../pipes/cam-date.pipe';
-import { buildRuntimeProcessInstanceQuery, type ProcessInstanceQueryDto } from './migration-query-converter.utils';
+import { buildRuntimeProcessInstanceQuery, firstBusinessKeyOnly } from './migration-query-converter.utils';
 
 export type SelectionMode = 'instance' | 'query';
 
@@ -41,6 +43,8 @@ export interface InstancesStepState {
   totalCount: number;
   label: string;
   filterCriteria?: MultiValueFilter[];
+  vnIgnoreCase?: boolean;
+  vvIgnoreCase?: boolean;
   pageSize?: number;
 }
 
@@ -158,7 +162,6 @@ export class MigrationInstancesStepComponent implements OnDestroy {
 
   private readonly loadInstances$ = new Subject<void>();
   private readonly loadActivities$ = new Subject<string>();
-  private readonly SAVED_FILTERS_KEY = 'cockpit-saved-filters';
   private statusMessageTimeout: ReturnType<typeof setTimeout> | null = null;
 
   private scrollListener?: () => void;
@@ -173,10 +176,7 @@ export class MigrationInstancesStepComponent implements OnDestroy {
         this.loading.set(true);
         this.error.set(false);
 
-        const runtimeQuery = buildRuntimeProcessInstanceQuery(
-          this.filterCriteria(),
-          this.sourceDefinitionId()
-        );
+        const runtimeQuery = this.buildQueryParamsForApi();
 
         this.restorePageSizeOnce();
         const pageSize = this.pageSize();
@@ -238,16 +238,25 @@ export class MigrationInstancesStepComponent implements OnDestroy {
       if (criteria && criteria.length > 0 && defId) {
         untracked(() => {
           const hadProcessDefinition = criteria.some(c => c.field === 'processDefinition');
-          const filtered = criteria.filter(c => c.field !== 'processDefinition' && c.field !== 'state');
+          const { criteria: filtered, dropped } = firstBusinessKeyOnly(
+            criteria.filter(c => c.field !== 'processDefinition' && c.field !== 'state')
+          );
           this.filterCriteria.set(filtered);
           this.vnIgnoreCase.set(this.initialVnIgnoreCase());
           this.vvIgnoreCase.set(this.initialVvIgnoreCase());
 
+          const ignored: string[] = [];
           if (hadProcessDefinition) {
-            const processDefLabel = this.translateService.instant('cockpit.processes.filters.processDefinition');
+            ignored.push(this.translateService.instant('cockpit.processes.filters.processDefinition'));
+          }
+          if (dropped.length > 0) {
+            // The runtime API filters on one business key: the other values cannot be applied
+            ignored.push(`${this.translateService.instant('cockpit.processes.filters.businessKey')} (${dropped.join(', ')})`);
+          }
+          if (ignored.length > 0) {
             this.showStatusMessage(
               'success',
-              this.translateService.instant('migration.instances.filterLoadedWithIgnored', { fields: processDefLabel })
+              this.translateService.instant('migration.instances.filterLoadedWithIgnored', { fields: ignored.join(', ') })
             );
           }
 
@@ -293,6 +302,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
               this.filterCriteria.set(state.filterCriteria);
             }
           }
+          if (state.vnIgnoreCase !== undefined) this.vnIgnoreCase.set(state.vnIgnoreCase);
+          if (state.vvIgnoreCase !== undefined) this.vvIgnoreCase.set(state.vvIgnoreCase);
         });
       }
     });
@@ -449,6 +460,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
           count: totalCount.toString()
         }),
         filterCriteria: this.filterCriteria(),
+        vnIgnoreCase: this.vnIgnoreCase(),
+        vvIgnoreCase: this.vvIgnoreCase(),
         pageSize: this.pageSize()
       };
     } else {
@@ -460,6 +473,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
           count: selectedCount.toString()
         }),
         filterCriteria: this.filterCriteria(),
+        vnIgnoreCase: this.vnIgnoreCase(),
+        vvIgnoreCase: this.vvIgnoreCase(),
         pageSize: this.pageSize()
       };
     }
@@ -468,12 +483,10 @@ export class MigrationInstancesStepComponent implements OnDestroy {
   }
 
   private buildQueryParamsForApi(): Record<string, unknown> {
-    const query = buildRuntimeProcessInstanceQuery(
-      this.filterCriteria(),
-      this.sourceDefinitionId()
-    );
-
-    return query as Record<string, unknown>;
+    return buildRuntimeProcessInstanceQuery(this.filterCriteria(), this.sourceDefinitionId(), {
+      variableNamesIgnoreCase: this.vnIgnoreCase(),
+      variableValuesIgnoreCase: this.vvIgnoreCase()
+    });
   }
 
 
@@ -494,6 +507,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
           count: totalCount.toString()
         }),
         filterCriteria: this.filterCriteria(),
+        vnIgnoreCase: this.vnIgnoreCase(),
+        vvIgnoreCase: this.vvIgnoreCase(),
         pageSize: this.pageSize()
       };
     } else {
@@ -505,6 +520,8 @@ export class MigrationInstancesStepComponent implements OnDestroy {
           count: selectedCount.toString()
         }),
         filterCriteria: this.filterCriteria(),
+        vnIgnoreCase: this.vnIgnoreCase(),
+        vvIgnoreCase: this.vvIgnoreCase(),
         pageSize: this.pageSize()
       };
     }
@@ -679,57 +696,25 @@ export class MigrationInstancesStepComponent implements OnDestroy {
     this.showStatusMessage('success', this.translateService.instant('migration.instances.filterSaved'));
   }
 
-  onFilterLoaded(filter: SavedFilter): void {
-    const hadProcessDefinition = filter.criteria.some(c => c.field === 'processDefinition');
-    const criteriaWithoutProcDef = filter.criteria.filter(c => c.field !== 'processDefinition');
+  /**
+   * A saved filter of the shared list (see SavedFiltersMenuComponent). Only filters whose criteria
+   * are all available here can be chosen; they arrive converted for this step (State -> Active /
+   * Suspended instances).
+   */
+  onFilterLoaded(applied: AppliedSavedFilter): void {
+    this.closeNewSaveMenu();
 
-    const knownFields: Set<string> = new Set([
-      'businessKey', 'instanceId', 'state', 'stateActive', 'stateSuspended',
-      'withIncidents', 'withJobsRetrying', 'startedAfter', 'startedBefore',
-      'finishedAfter', 'finishedBefore', 'variable', 'variables'
-    ]);
-
-    const applicableCriteria: MultiValueFilter[] = [];
-    const ignoredCriteria: string[] = [];
-
-    if (hadProcessDefinition) {
-      ignoredCriteria.push(this.translateService.instant('cockpit.processes.filters.processDefinition'));
-    }
-
-    for (const criterion of criteriaWithoutProcDef) {
-      if (knownFields.has(criterion.field)) {
-        applicableCriteria.push(criterion);
-      } else {
-        ignoredCriteria.push(criterion.field);
-      }
-    }
-
-    if (applicableCriteria.length === 0 && criteriaWithoutProcDef.length > 0) {
-      this.closeNewSaveMenu();
-      this.showStatusMessage('error', this.translateService.instant('migration.instances.filterNoApplicableCriteria'));
-      return;
-    }
-
-    if (applicableCriteria.length === 0 && criteriaWithoutProcDef.length === 0) {
-      this.closeNewSaveMenu();
+    if (applied.criteria.length === 0) {
       this.showStatusMessage('error', this.translateService.instant('migration.instances.filterEmpty'));
       return;
     }
 
-    this.filterCriteria.set(applicableCriteria);
+    this.filterCriteria.set(applied.criteria);
+    this.vnIgnoreCase.set(applied.variableNamesIgnoreCase);
+    this.vvIgnoreCase.set(applied.variableValuesIgnoreCase);
     this.currentPage.set(1);
     this.loadInstances$.next();
-    this.closeNewSaveMenu();
-
-    if (ignoredCriteria.length > 0) {
-      const ignoredNames = ignoredCriteria.join(', ');
-      this.showStatusMessage(
-        'success',
-        this.translateService.instant('migration.instances.filterLoadedWithIgnored', { fields: ignoredNames })
-      );
-    } else {
-      this.showStatusMessage('success', this.translateService.instant('migration.instances.filterLoaded'));
-    }
+    this.showStatusMessage('success', this.translateService.instant('migration.instances.filterLoaded'));
   }
 
   onFilterDeleted(filter: SavedFilter): void {
