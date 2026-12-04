@@ -332,11 +332,11 @@ export class PermissionService implements OnDestroy {
       .set('resourceType', resourceType.toString())
       .set('resourceId', resourceId);
 
-    return this.http.get<{ isAuthorized: boolean }>(
+    return this.http.get<{ authorized?: boolean }>(
       `${this.authorizationUrl}/check`,
       { params, withCredentials: true }
     ).pipe(
-      map(response => response.isAuthorized),
+      map(response => response?.authorized === true),
       catchError(error => {
         // 403 means not authorized, which is a valid response
         if (error.status === 403) {
