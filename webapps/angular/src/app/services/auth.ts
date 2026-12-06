@@ -1,4 +1,4 @@
-import { Injectable, Injector, inject } from '@angular/core';
+import { Injectable, Injector, OnDestroy, inject } from '@angular/core';
 import { DOCUMENT, LocationStrategy } from '@angular/common';
 import { toSafeReturnUrl, DEFAULT_RETURN_URL } from '../utils/safe-return-url';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
@@ -43,7 +43,7 @@ export interface LoginResponse {
 @Injectable({
   providedIn: 'root'
 })
-export class AuthService {
+export class AuthService implements OnDestroy {
   private authenticationSubject = new BehaviorSubject<Authentication | null>(null);
   public authentication$ = this.authenticationSubject.asObservable();
   private authCheckPending: Observable<Authentication | null> | null = null;
@@ -55,6 +55,7 @@ export class AuthService {
 
   // Cross-tab synchronization channel
   private authChannel: BroadcastChannel | null = null;
+  private storageListener: ((event: StorageEvent) => void) | null = null;
   private readonly AUTH_CHANNEL_NAME = 'orqueio_auth_sync';
 
 
@@ -115,10 +116,7 @@ export class AuthService {
           this.authCheckPending = null;
           this.authInitialized = false;
           this.emit('authentication.logout.success');
-          // Redirect to login page if not already there
-          if (!this.router.url.startsWith('/login')) {
-            this.router.navigate(['/login']);
-          }
+          this.redirectToLoginFromOtherTab();
         } else if (type === 'login' && data) {
           // Update local authentication state (in memory only)
           this.setSessionMarker();
@@ -129,7 +127,7 @@ export class AuthService {
       };
     } else {
       // Fallback to localStorage events for older browsers (for cross-tab sync only)
-      window.addEventListener('storage', (event) => {
+      this.storageListener = (event: StorageEvent) => {
         if (event.key === this.AUTH_CHANNEL_NAME) {
           const message = event.newValue ? JSON.parse(event.newValue) : null;
           if (message?.type === 'logout' || message?.type === 'session_expired') {
@@ -141,12 +139,37 @@ export class AuthService {
             this.authCheckPending = null;
             this.authInitialized = false;
             this.emit('authentication.logout.success');
-            if (!this.router.url.startsWith('/login')) {
-              this.router.navigate(['/login']);
-            }
+            this.redirectToLoginFromOtherTab();
           }
         }
-      });
+      };
+      window.addEventListener('storage', this.storageListener);
+    }
+  }
+
+  private redirectToLoginFromOtherTab(): void {
+    const currentUrl = typeof this.router?.url === 'string' ? this.router.url : '';
+    if (currentUrl.startsWith('/login')) {
+      return;
+    }
+    try {
+      const navigation = this.router?.navigate?.(['/login']);
+      if (navigation && typeof navigation.catch === 'function') {
+        navigation.catch(() => undefined);
+      }
+    } catch {
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.authChannel) {
+      this.authChannel.onmessage = null;
+      this.authChannel.close();
+      this.authChannel = null;
+    }
+    if (this.storageListener) {
+      window.removeEventListener('storage', this.storageListener);
+      this.storageListener = null;
     }
   }
 
