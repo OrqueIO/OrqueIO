@@ -43,8 +43,13 @@ describe('MigrationInstancesStepComponent - rows per page', () => {
   let queryRuntime: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
-    queryRuntime = vi.fn((_query: unknown, first: number, max: number) =>
-      of(ALL_IDS.slice(first, first + max).map(id => ({ id, definitionId: 'pd1:1', suspended: false }))));
+    queryRuntime = vi.fn((query: { processInstanceIds?: string[] }, first: number, max: number) => {
+      if (query?.processInstanceIds) {
+        return of(query.processInstanceIds.filter(id => ALL_IDS.includes(id))
+          .map(id => ({ id, definitionId: 'pd1:1', suspended: false })));
+      }
+      return of(ALL_IDS.slice(first, first + max).map(id => ({ id, definitionId: 'pd1:1', suspended: false })));
+    });
 
     await TestBed.configureTestingModule({
       imports: [MigrationInstancesStepComponent],
@@ -104,8 +109,12 @@ describe('MigrationInstancesStepComponent - rows per page', () => {
       .map(td => (td.textContent ?? '').trim());
   const checkboxOf = (id: string): HTMLInputElement =>
     el().querySelector(`tbody input[aria-label="${translate('migration.instances.selectInstance', { id })}"]`) as HTMLInputElement;
+  /** Requests of the instance table (the selection check is a separate request). */
+  const tableQueries = (): [Record<string, unknown>, number, number][] =>
+    (queryRuntime.mock.calls as [Record<string, unknown>, number, number][])
+      .filter(([query]) => !('processInstanceIds' in (query ?? {})));
   const lastQuery = (): [Record<string, unknown>, number, number] =>
-    queryRuntime.mock.calls[queryRuntime.mock.calls.length - 1] as [Record<string, unknown>, number, number];
+    tableQueries()[tableQueries().length - 1];
 
   async function choosePageSize(size: number): Promise<void> {
     const select = el().querySelector('.page-size-select') as HTMLSelectElement;
@@ -209,7 +218,7 @@ describe('MigrationInstancesStepComponent - rows per page', () => {
       // Step 3 is created again by the wizard with the state of the previous visit
       await create({ initialState: emitted });
 
-      expect(queryRuntime).toHaveBeenCalledTimes(1);
+      expect(tableQueries()).toHaveLength(1);
       expectPage(50);
       expect([...component.selectedIds()]).toEqual(['pi-30']);
       expect(checkboxOf('pi-30').checked).toBe(true);

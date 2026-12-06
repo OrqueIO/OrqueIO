@@ -43,7 +43,10 @@ describe('MigrationConfirmStepComponent - batch permission (asynchronous mode)',
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: MigrationService, useValue: { validateMigrationPlan: vi.fn().mockReturnValue(of({ instructionReports: [] })) } },
-        { provide: ProcessInstanceService, useValue: { queryRuntimeProcessInstancesCount: vi.fn().mockReturnValue(of(1)) } },
+        { provide: ProcessInstanceService, useValue: {
+          queryRuntimeProcessInstancesCount: vi.fn().mockReturnValue(of(1)),
+          queryRuntimeProcessInstances: vi.fn((query: { processInstanceIds?: string[] }) => of((query.processInstanceIds ?? []).map(id => ({ id }))))
+        } },
         TranslateService
       ]
     }).compileComponents();

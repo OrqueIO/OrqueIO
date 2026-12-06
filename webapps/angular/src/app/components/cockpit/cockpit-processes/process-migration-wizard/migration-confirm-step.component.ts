@@ -1,11 +1,11 @@
 import {
   Component, ChangeDetectionStrategy, input, output, signal, computed,
-  inject, DestroyRef, effect, untracked
+  inject, DestroyRef, effect, untracked, afterNextRender, Injector, ElementRef
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, forkJoin, of } from 'rxjs';
+import { forkJoin } from 'rxjs';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { faSpinner, faCheck, faTimes, faExclamationTriangle, faArrowRight, faArrowDown, faChevronDown, faChevronUp } from '@fortawesome/free-solid-svg-icons';
 
@@ -18,6 +18,7 @@ import { PlanVariable } from './migration-variables.utils';
 import { buildValidationPayload } from './migration-engine-validation.utils';
 import { InstancesStepState } from './migration-instances-step.component';
 import { buildRuntimeProcessInstanceQuery, type ProcessInstanceQueryDto } from './migration-query-converter.utils';
+import { checkSelectedInstances } from './migration-selection.utils';
 import { PermissionService } from '../../../../services/permission.service';
 import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 
@@ -26,6 +27,16 @@ export interface MigrationExecutionResult {
   batchId?: string;
   totalCount: number;
   payload: MigrationExecutionPayload;
+  queryCountAtClick?: number;
+}
+
+export interface QueryCount {
+  key: string;
+  count: number;
+}
+
+export function queryKey(query: unknown): string {
+  return JSON.stringify(query);
 }
 
 export interface MigrationExecutionPayload {
@@ -43,6 +54,11 @@ export interface ConfirmStepState {
 }
 
 type ValidationState = 'idle' | 'validating' | 'valid' | 'invalid' | 'error';
+
+export interface SelectionChange {
+  existing: string[];
+  removed: string[];
+}
 
 
 @Component({
@@ -64,9 +80,13 @@ export class MigrationConfirmStepComponent {
   private translateService = inject(TranslateService);
   private destroyRef = inject(DestroyRef);
   private permissionService = inject(PermissionService);
+  private injector = inject(Injector);
+  private host = inject(ElementRef<HTMLElement>);
 
   readonly back = output<ConfirmStepState>();
   readonly next = output<MigrationExecutionResult>();
+  readonly selectionChanged = output<SelectionChange>();
+  readonly queryCounted = output<QueryCount>();
 
   readonly migrationPlan = input.required<MigrationPlanDto>();
   readonly variables = input<PlanVariable[]>([]);
@@ -74,6 +94,7 @@ export class MigrationConfirmStepComponent {
   readonly sourceXml = input<string | null>(null);
   readonly targetXml = input<string | null>(null);
   readonly initialState = input<ConfirmStepState | null>(null);
+  readonly previouslyRemovedIds = input<string[]>([]);
 
   readonly faSpinner = faSpinner;
   readonly faCheck = faCheck;
@@ -100,6 +121,24 @@ export class MigrationConfirmStepComponent {
 
   readonly showTechnicalDetails = signal(false);
 
+  readonly selectionVerifying = signal(false);
+  readonly selectionCheckFailed = signal(false);
+  readonly verifiedInstanceIds = signal<string[] | null>(null);
+  private readonly ownRemovedIds = signal<string[]>([]);
+  private readonly removedMessageDismissed = signal(false);
+  readonly removedSelectionCount = computed(() => {
+    if (this.removedMessageDismissed()) return 0;
+    return new Set([...this.previouslyRemovedIds(), ...this.ownRemovedIds()]).size;
+  });
+  readonly queryNoneLeft = signal(false);
+  private lastCheckedSelectionKey: string | null = null;
+
+  readonly displayedCount = computed(() => {
+    const state = this.instancesState();
+    const verified = this.verifiedInstanceIds();
+    return state.mode === 'instance' && verified !== null ? verified.length : state.totalCount;
+  });
+
   readonly countVerifying = signal(false);
   readonly verifiedCount = signal<number | null>(null);
   readonly countMismatch = computed(() => {
@@ -115,7 +154,12 @@ export class MigrationConfirmStepComponent {
   readonly canExecute = computed(() => {
     const validationState = this.validationState();
     const executing = this.executing();
-    return validationState === 'valid' && !executing;
+    if (validationState !== 'valid' || executing) return false;
+    if (this.instancesState().mode !== 'instance') {
+      return !this.selectionVerifying() && !this.selectionCheckFailed() && !this.queryNoneLeft();
+    }
+    const verified = this.verifiedInstanceIds();
+    return !this.selectionVerifying() && !this.selectionCheckFailed() && verified !== null && verified.length > 0;
   });
 
   readonly executionPayload = computed<MigrationExecutionPayload>(() => {
@@ -157,6 +201,11 @@ export class MigrationConfirmStepComponent {
       untracked(() => {
         if (state.mode === 'query') {
           this.verifyCount(this.instanceQuery(state, plan.sourceProcessDefinitionId));
+        } else {
+          const ids = state.processInstanceIds ?? [];
+          if (this.selectionKey(plan.sourceProcessDefinitionId, ids) !== this.lastCheckedSelectionKey) {
+            this.checkSelection(ids, plan.sourceProcessDefinitionId);
+          }
         }
       });
     });
@@ -215,16 +264,114 @@ export class MigrationConfirmStepComponent {
   onExecute(): void {
     if (!this.canExecute()) return;
 
-    const payload = this.executionPayload();
-    const asyncMode = this.asyncMode();
+    const state = this.instancesState();
+    if (state.mode !== 'instance') {
+      this.recountQueryAndExecute(state);
+      return;
+    }
 
+    const ids = this.verifiedInstanceIds() ?? state.processInstanceIds ?? [];
+    this.checkSelection(ids, this.migrationPlan().sourceProcessDefinitionId, checked => {
+      if (checked && (this.verifiedInstanceIds()?.length ?? 0) > 0 && !this.executing()) {
+        this.emitExecution();
+      }
+    });
+  }
+
+  retrySelectionCheck(): void {
+    const state = this.instancesState();
+    if (state.mode !== 'instance') {
+      this.selectionCheckFailed.set(false);
+      this.verifyCount(this.instanceQuery(state, this.migrationPlan().sourceProcessDefinitionId));
+      return;
+    }
+    const ids = this.verifiedInstanceIds() ?? state.processInstanceIds ?? [];
+    this.checkSelection(ids, this.migrationPlan().sourceProcessDefinitionId);
+  }
+
+  dismissRemovedSelectionMessage(): void {
+    this.removedMessageDismissed.set(true);
+  }
+
+  private recountQueryAndExecute(state: InstancesStepState): void {
+    const query = this.instanceQuery(state, this.migrationPlan().sourceProcessDefinitionId);
+    this.selectionVerifying.set(true);
+    this.selectionCheckFailed.set(false);
+    this.processInstanceService.queryRuntimeProcessInstancesCount(query)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: count => {
+          this.selectionVerifying.set(false);
+          this.verifiedCount.set(count);
+          if (count === 0) {
+            this.queryNoneLeft.set(true);
+            return;
+          }
+          if (!this.executing()) {
+            this.emitExecution(count);
+          }
+        },
+        error: () => {
+          this.selectionVerifying.set(false);
+          this.selectionCheckFailed.set(true);
+        }
+      });
+  }
+
+  private emitExecution(queryCountAtClick?: number): void {
+    const payload = this.executionPayload();
+    const state = this.instancesState();
     const result: MigrationExecutionResult = {
-      mode: asyncMode ? 'async' : 'sync',
-      totalCount: this.instancesState().totalCount,
+      mode: this.asyncMode() ? 'async' : 'sync',
+      totalCount: state.mode === 'instance'
+        ? (payload.processInstanceIds?.length ?? 0)
+        : (queryCountAtClick ?? state.totalCount),
       payload
     };
-
+    if (queryCountAtClick !== undefined) {
+      result.queryCountAtClick = queryCountAtClick;
+    }
     this.next.emit(result);
+  }
+
+  private showRemovedMessage(): void {
+    afterNextRender(() => {
+      const banner = this.host.nativeElement.querySelector('[data-testid="migration-selection-removed"]') as HTMLElement | null;
+      if (banner && typeof banner.scrollIntoView === 'function') {
+        banner.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }, { injector: this.injector });
+  }
+
+  private selectionKey(sourceDefinitionId: string, ids: readonly string[]): string {
+    return `${sourceDefinitionId}|${ids.join(',')}`;
+  }
+
+  private checkSelection(ids: string[], sourceDefinitionId: string, done?: (unchanged: boolean) => void): void {
+    this.selectionVerifying.set(true);
+    this.selectionCheckFailed.set(false);
+
+    checkSelectedInstances(this.processInstanceService, ids, sourceDefinitionId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ existing, removed }) => {
+          this.verifiedInstanceIds.set(existing);
+          this.lastCheckedSelectionKey = this.selectionKey(sourceDefinitionId, existing);
+          this.selectionVerifying.set(false);
+          if (removed.length > 0) {
+            this.ownRemovedIds.update(list => [...new Set([...list, ...removed])]);
+            this.removedMessageDismissed.set(false);
+            this.selectionChanged.emit({ existing, removed });
+            this.showRemovedMessage();
+          }
+          done?.(true);
+        },
+        error: () => {
+          this.selectionVerifying.set(false);
+          this.selectionCheckFailed.set(true);
+          done?.(false);
+        }
+      });
   }
 
   onToggleTechnicalDetails(): void {
@@ -343,7 +490,7 @@ export class MigrationConfirmStepComponent {
     };
 
     if (state.mode === 'instance') {
-      payload.processInstanceIds = state.processInstanceIds;
+      payload.processInstanceIds = this.verifiedInstanceIds() ?? state.processInstanceIds;
     } else {
       payload.processInstanceQuery = this.instanceQuery(state, plan.sourceProcessDefinitionId);
     }
@@ -405,11 +552,13 @@ export class MigrationConfirmStepComponent {
     this.verifiedCount.set(null);
 
     this.processInstanceService.queryRuntimeProcessInstancesCount(query)
-      .pipe(catchError(() => of(0)), takeUntilDestroyed(this.destroyRef))
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (count) => {
           this.verifiedCount.set(count);
           this.countVerifying.set(false);
+          this.queryNoneLeft.set(count === 0);
+          this.queryCounted.emit({ key: queryKey(query), count });
         },
         error: () => {
           this.verifiedCount.set(null);

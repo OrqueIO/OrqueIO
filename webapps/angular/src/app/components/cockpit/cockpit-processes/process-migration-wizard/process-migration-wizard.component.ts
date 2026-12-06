@@ -16,6 +16,7 @@ import { NavMenuService } from '../../../../services/nav-menu.service';
 import { CockpitService, ActivityStatistics, MultiValueFilter } from '../../../../services/cockpit.service';
 import { ProcessDefinitionService, ProcessDefinition } from '../../../../services/process-definition.service';
 import { MigrationService } from '../../../../services/migration.service';
+import { ProcessInstanceService } from '../../../../services/process-instance.service';
 import { PermissionService } from '../../../../services/permission.service';
 import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
 import { MigrationPlanDto, MigrationPlanReportDto, MigrationInstructionDto } from '../../../../services/migration.model';
@@ -30,11 +31,13 @@ import {
   MigrationInstancesStepComponent, InstancesStepState, SHARED_LINK_PARAM, SHARED_LINK_VALUE
 } from './migration-instances-step.component';
 import { MigrationVariableModalComponent } from './migration-variable-modal.component';
-import { MigrationConfirmStepComponent, MigrationExecutionResult as ConfirmResult, MigrationExecutionPayload, ConfirmStepState } from './migration-confirm-step.component';
+import { MigrationConfirmStepComponent, MigrationExecutionResult as ConfirmResult, MigrationExecutionPayload, ConfirmStepState, SelectionChange, QueryCount, queryKey } from './migration-confirm-step.component';
+import { QueryCounts } from './migration-results-step.component';
 import { MigrationResultsStepComponent } from './migration-results-step.component';
 import { MigrationExecutionResult } from './migration-execution-result.model';
 import { getEventTriggerState } from '../../../../shared/event-trigger-rules';
 import { classifyMigrationError } from './migration-error-classifier.utils';
+import { checkSelectedInstances } from './migration-selection.utils';
 import { Anchor, getAnchorKey } from './migration-arrow-anchors';
 import { MigrationUndoToastService } from './migration-undo-toast.service';
 import { snapshotMapping, restoreMapping, MigrationState } from './migration-undo-utils';
@@ -65,6 +68,8 @@ interface MigratePermissionState {
   sourceId: string;
   targetId: string;
   missing: ProcessDefinition[];
+  /** Definitions whose check failed (null): not blocking, the engine checks at execution. */
+  unverified: ProcessDefinition[];
 }
 
 const ENABLE_CONNECTION_EDITOR_SPIKE = false;
@@ -108,6 +113,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   private cockpitService = inject(CockpitService);
   private processDefinitionService = inject(ProcessDefinitionService);
   private migrationService = inject(MigrationService);
+  private processInstanceService = inject(ProcessInstanceService);
   private cdr = inject(ChangeDetectorRef);
   private permissionService = inject(PermissionService);
   private translateService = inject(TranslateService);
@@ -148,6 +154,8 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   entryContext = signal<MigrationEntryContext | null>(null);
   entryBackLink = signal<MigrationEntryBackLink | null>(null);
   entryWarning = signal<string | null>(null);
+  /** Source definition prefilled although its MIGRATE_INSTANCE check failed (null). */
+  private readonly entryUnverifiedSourceId = signal<string | null>(null);
 
   showEntryBanner = computed(() => {
     const ctx = this.entryContext();
@@ -196,6 +204,22 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       target: label(state.targetId),
       definitions
     });
+  });
+
+  /**
+   * Step 1 warning when MIGRATE_INSTANCE could not be checked (network or server error): the
+   * migration is not blocked, the engine checks the permission when it runs. A real denial is
+   * reported by migratePermissionMessage instead.
+   */
+  readonly permissionUnverified = computed<boolean>(() => {
+    if (this.currentStep() !== 1 || this.migratePermissionMessage()) return false;
+    const sourceId = this.sourceDefinitionId();
+    const targetId = this.targetDefinitionId();
+    const state = this.migratePermission();
+    if (state && state.sourceId === sourceId && state.targetId === targetId) {
+      return state.unverified.length > 0;
+    }
+    return !!sourceId && this.entryUnverifiedSourceId() === sourceId;
   });
 
   // Available unique keys sorted
@@ -418,6 +442,18 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   executionResult = signal<MigrationExecutionResult>({ kind: 'running' });
   executing = signal(false);
   lastConfirmData = signal<ConfirmResult | null>(null);
+  /**
+   * Selected instances removed by a check against the engine (step 3 on return, arrival on Confirm,
+   * click on Execute, Retry) because they no longer existed or were no longer on the source version.
+   * Shown in Confirm and Results whatever the moment of the removal.
+   */
+  removedInstanceIds = signal<string[]>([]);
+  /** Query mode: instances matching the query on the first arrival on Confirm for this query. */
+  private queryBaseline = signal<QueryCount | null>(null);
+  /** Query mode: matching instances when confirmed, and at the click (sent to the engine). */
+  queryCounts = signal<QueryCounts | null>(null);
+  /** The selection check made by Retry (step 5) failed: nothing was sent. */
+  retrySelectionCheckFailed = signal(false);
 
   setVariablesDisabledReason = computed<string | null>(() => {
     const sourceId = this.sourceDefinitionId();
@@ -902,16 +938,21 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       return;
     }
 
+    // Same check as the Migrate buttons: only a real denial (false) blocks; a failed check (null)
+    // lets the prefill go on with a warning, the engine checks the permission at execution
     forkJoin({
-      allowed: this.permissionService.isAuthorized('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, sourceDef.key),
+      allowed: this.permissionService.checkAuthorization('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, sourceDef.key),
       instance: instanceId ? this.cockpitService.getProcessInstance(instanceId) : of(null)
     })
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(({ allowed, instance }) => {
-        if (!allowed) {
+        if (allowed === false) {
           this.entryWarning.set('migration.entryPoint.warning.forbidden');
           this.cdr.markForCheck();
           return;
+        }
+        if (allowed === null) {
+          this.entryUnverifiedSourceId.set(sourceDef.id);
         }
         if (instanceId) {
           const running = instance?.state === 'ACTIVE' || instance?.state === 'SUSPENDED';
@@ -1062,7 +1103,14 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
    * This ensures that instance selection, variables, confirmation options,
    * and execution results are cleared when the migration plan changes.
    */
+  private clearSelectionTracking(): void {
+    this.removedInstanceIds.set([]);
+    this.queryBaseline.set(null);
+    this.queryCounts.set(null);
+  }
+
   private resetDownstream(): void {
+    this.clearSelectionTracking();
     this.currentStep.set(1);
     this.variables.set([]);
     this.instancesStepState.set(null);
@@ -1085,9 +1133,12 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       .subscribe(([sourceAllowed, targetAllowed]) => {
         if (this.sourceDefinitionId() !== sourceId || this.targetDefinitionId() !== targetId) return;
         const missing: ProcessDefinition[] = [];
+        const unverified: ProcessDefinition[] = [];
         if (sourceAllowed === false) missing.push(source);
         if (targetAllowed === false) missing.push(target);
-        this.migratePermission.set({ sourceId, targetId, missing });
+        if (sourceAllowed === null) unverified.push(source);
+        if (targetAllowed === null) unverified.push(target);
+        this.migratePermission.set({ sourceId, targetId, missing, unverified });
       });
   }
 
@@ -1802,6 +1853,37 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.currentStep.set(4);
   }
 
+  onInstancesSelectionRemoved(removed: string[]): void {
+    this.addRemovedInstances(removed);
+  }
+
+  onConfirmQueryCounted(count: QueryCount): void {
+    const baseline = this.queryBaseline();
+    if (!baseline || baseline.key !== count.key) {
+      this.queryBaseline.set(count);
+    }
+  }
+
+  private addRemovedInstances(removed: string[]): void {
+    if (removed.length === 0) return;
+    this.removedInstanceIds.set([...new Set([...this.removedInstanceIds(), ...removed])]);
+  }
+
+  onConfirmSelectionChanged(change: SelectionChange): void {
+    const processInstanceIds = change.existing;
+    this.addRemovedInstances(change.removed);
+    const state = this.instancesStepState();
+    if (!state || state.mode !== 'instance') return;
+    this.instancesStepState.set({
+      ...state,
+      processInstanceIds,
+      totalCount: processInstanceIds.length,
+      label: this.translateService.instant('migration.instances.selectedLabel', {
+        count: processInstanceIds.length.toString()
+      })
+    });
+  }
+
   onConfirmBack(state: ConfirmStepState): void {
     this.confirmStepState.set(state);
     this.currentStep.set(3);
@@ -1816,7 +1898,19 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
     this.confirmStepState.set(state);
 
     this.lastConfirmData.set(confirmData);
+    this.recordQueryCounts(confirmData);
     this.executeMigration(confirmData.payload, confirmData.mode, confirmData.totalCount);
+  }
+
+  private recordQueryCounts(confirmData: ConfirmResult): void {
+    const query = confirmData.payload.processInstanceQuery;
+    if (!query || confirmData.queryCountAtClick === undefined) {
+      this.queryCounts.set(null);
+      return;
+    }
+    const baseline = this.queryBaseline();
+    const matched = baseline && baseline.key === queryKey(query) ? baseline.count : confirmData.queryCountAtClick;
+    this.queryCounts.set({ matched, migrated: confirmData.queryCountAtClick });
   }
 
   /**
@@ -1869,6 +1963,8 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   }
 
   onStartNewMigration(): void {
+    this.clearSelectionTracking();
+    this.retrySelectionCheckFailed.set(false);
     this.sourceKey.set('');
     this.sourceVersion.set(null);
     this.sourceDefinitionId.set(null);
@@ -1912,7 +2008,64 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
       console.error('Cannot retry: no previous execution data');
       return;
     }
-    this.executeMigration(confirmData.payload, confirmData.mode, confirmData.totalCount);
+    const ids = confirmData.payload.processInstanceIds;
+    if (this.executing()) return;
+    if (!ids) {
+      this.retryQueryExecution(confirmData);
+      return;
+    }
+
+    // Same check as the Execute button, made before anything is sent: removed instances are
+    // dropped and the migration runs at once on the remaining ones; when none is left, the Confirm
+    // step shows it; when the check fails, nothing is sent and Retry stays available.
+    this.retrySelectionCheckFailed.set(false);
+    checkSelectedInstances(this.processInstanceService, ids, confirmData.payload.migrationPlan.sourceProcessDefinitionId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ existing, removed }) => {
+          if (existing.length === 0) {
+            this.currentStep.set(4);
+            return;
+          }
+          let data = confirmData;
+          if (removed.length > 0) {
+            this.onConfirmSelectionChanged({ existing, removed });
+            data = {
+              ...confirmData,
+              totalCount: existing.length,
+              payload: { ...confirmData.payload, processInstanceIds: existing }
+            };
+            this.lastConfirmData.set(data);
+          }
+          this.executeMigration(data.payload, data.mode, data.totalCount);
+        },
+        error: () => this.retrySelectionCheckFailed.set(true)
+      });
+  }
+
+  /** Retry in Query mode: the matching instances are counted again before sending. */
+  private retryQueryExecution(confirmData: ConfirmResult): void {
+    const query = confirmData.payload.processInstanceQuery;
+    if (!query) {
+      this.executeMigration(confirmData.payload, confirmData.mode, confirmData.totalCount);
+      return;
+    }
+    this.retrySelectionCheckFailed.set(false);
+    this.processInstanceService.queryRuntimeProcessInstancesCount(query)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: count => {
+          if (count === 0) {
+            this.currentStep.set(4);
+            return;
+          }
+          const data: ConfirmResult = { ...confirmData, totalCount: count, queryCountAtClick: count };
+          this.lastConfirmData.set(data);
+          this.recordQueryCounts(data);
+          this.executeMigration(data.payload, data.mode, data.totalCount);
+        },
+        error: () => this.retrySelectionCheckFailed.set(true)
+      });
   }
 
   onAddVariable(): void {

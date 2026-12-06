@@ -42,6 +42,7 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
   let processInstanceService: any;
   let migrationService: any;
   let isAuthorized: any;
+  let checkAuthorization: any;
   let router: Router;
   let queryParams: Record<string, string>;
 
@@ -102,6 +103,7 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
 
     vi.spyOn(TestBed.inject(TranslateService), 'instant').mockImplementation(translate);
     isAuthorized = vi.spyOn(TestBed.inject(PermissionService), 'isAuthorized').mockReturnValue(of(true));
+    checkAuthorization = vi.spyOn(TestBed.inject(PermissionService), 'checkAuthorization').mockReturnValue(of(true));
     router = TestBed.inject(Router);
     vi.spyOn(router, 'navigate').mockResolvedValue(true);
   });
@@ -129,11 +131,65 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
   const bannerText = (): string =>
     text(fixture.nativeElement.querySelector('[data-testid="migration-entry-banner"] .fallback-banner-message'));
 
+  describe('MIGRATE_INSTANCE check at the entry point (same check as the Migrate buttons)', () => {
+    it('true: prefilled, no warning', () => {
+      open({ source: 'pd1:1', target: 'pd1:3', from: 'process' });
+
+      expect(component.sourceKey()).toBe('OrderProcess');
+      expect(component.targetVersion()).toBe(3);
+      expect(component.entryWarning()).toBeNull();
+      expect(component.permissionUnverified()).toBe(false);
+      expect(query('migration-permission-unverified')).toBeNull();
+    });
+
+    it('false: a real denial blocks at step 1 (no prefill, forbidden warning)', () => {
+      checkAuthorization.mockReturnValue(of(false));
+      open({ source: 'pd1:1', target: 'pd1:3', from: 'process' });
+
+      expect(component.currentStep()).toBe(1);
+      expect(component.sourceKey()).toBe('');
+      expect(component.entryWarning()).toBe('migration.entryPoint.warning.forbidden');
+      expect(query('migration-permission-unverified')).toBeNull();
+    });
+
+    it('null (check failed): not blocking, prefilled with the "could not be verified" warning', () => {
+      checkAuthorization.mockReturnValue(of(null));
+      open({ source: 'pd1:1', target: 'pd1:3', from: 'process' });
+
+      expect(component.sourceKey()).toBe('OrderProcess');
+      expect(component.targetVersion()).toBe(3);
+      expect(component.entryWarning()).toBeNull();
+      expect(component.migratePermissionMessage()).toBeNull();
+      expect(component.permissionUnverified()).toBe(true);
+      expect(text(query('migration-permission-unverified')))
+        .toBe(en['migration.permission.unverified']);
+    });
+
+    it('null without a target in the link: the warning is shown as soon as the source is prefilled', () => {
+      checkAuthorization.mockReturnValue(of(null));
+      open({ source: 'pd1:1', from: 'process' });
+
+      expect(component.sourceKey()).toBe('OrderProcess');
+      expect(component.targetDefinitionId()).toBeNull();
+      expect(text(query('migration-permission-unverified'))).toBe(en['migration.permission.unverified']);
+    });
+
+    it('null from the instance view: the instance is still preselected', () => {
+      checkAuthorization.mockReturnValue(of(null));
+      open({ source: 'pd1:1', target: 'pd1:3', instanceId: 'pi-9', from: 'instance' });
+
+      expect(component.instancesStepState()?.processInstanceIds).toEqual(['pi-9']);
+      expect(component.permissionUnverified()).toBe(true);
+    });
+  });
+
   describe('from the process view', () => {
     it('selects source and target and generates the plan as a manual selection does', () => {
       open({ source: 'pd1:1', target: 'pd1:3', from: 'process' });
 
-      expect(isAuthorized).toHaveBeenCalledWith('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, 'OrderProcess');
+      expect(checkAuthorization).toHaveBeenCalledWith('MIGRATE_INSTANCE', RESOURCE_TYPE.PROCESS_DEFINITION, 'OrderProcess');
+      expect(isAuthorized).not.toHaveBeenCalled();
+      expect(query('migration-permission-unverified')).toBeNull();
       expect(component.sourceKey()).toBe('OrderProcess');
       expect(component.sourceVersion()).toBe(1);
       expect(component.targetKey()).toBe('OrderProcess');
@@ -309,7 +365,7 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
     });
 
     it('missing permission', () => {
-      isAuthorized.mockReturnValue(of(false));
+      checkAuthorization.mockReturnValue(of(false));
       open({ source: 'pd1:1', target: 'pd1:3', from: 'process' });
       expectEmptyWizard('migration.entryPoint.warning.forbidden');
     });
@@ -365,7 +421,7 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
       expect(query('migration-entry-banner')).toBeNull();
       expect(query('migration-entry-warning')).toBeNull();
       expect(query('migration-entry-back')).toBeNull();
-      expect(isAuthorized).not.toHaveBeenCalled();
+      expect(checkAuthorization).not.toHaveBeenCalled();
       expect(cockpitService.getProcessInstance).not.toHaveBeenCalled();
       expect(migrationService.generateMigrationPlan).not.toHaveBeenCalled();
       expect(router.navigate).not.toHaveBeenCalled();
@@ -391,7 +447,8 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
       expect(component.instancesStepState()).toBeNull();
       expect(query('migration-entry-banner')).toBeNull();
       expect(query('migration-entry-back')).toBeNull();
-      expect(isAuthorized).not.toHaveBeenCalled();
+      // Only the step 1 check of the selected source and target, no entry-point check
+      expect(checkAuthorization).toHaveBeenCalledTimes(2);
     });
 
     it('a stored snapshot (restore=) is no longer used: the link state comes from the URL only', () => {
@@ -416,7 +473,7 @@ describe('ProcessMigrationWizardComponent - entry points (?from=process|instance
       expect(component.showFallbackBanner()).toBe(false);
       expect(router.navigate).not.toHaveBeenCalled();
       expect(query('migration-entry-banner')).toBeNull();
-      expect(isAuthorized).not.toHaveBeenCalled();
+      expect(checkAuthorization).not.toHaveBeenCalled();
     });
 
     it('an unknown from value is ignored: values restored, no entry banner, no shared-link banner', () => {

@@ -28,6 +28,7 @@ import {
 import { BpmnElement } from '../../../../shared/bpmn-viewer/bpmn-viewer';
 import { CamDatePipe } from '../../../../pipes/cam-date.pipe';
 import { buildRuntimeProcessInstanceQuery, firstBusinessKeyOnly } from './migration-query-converter.utils';
+import { checkSelectedInstances } from './migration-selection.utils';
 
 export type SelectionMode = 'instance' | 'query';
 
@@ -85,6 +86,7 @@ export class MigrationInstancesStepComponent implements OnDestroy {
 
   readonly back = output<InstancesStepState>();
   readonly next = output<InstancesStepState>();
+  readonly selectionRemoved = output<string[]>();
 
   readonly sourceDefinitionId = input.required<string>();
   readonly sourceVersion = input.required<number>();
@@ -142,6 +144,10 @@ export class MigrationInstancesStepComponent implements OnDestroy {
 
   readonly selectedIds = signal<Set<string>>(new Set());
   private restorationApplied = signal(false);
+  private readonly instancesLoadedOnce = signal(false);
+
+  readonly selectionVerifying = signal(false);
+  readonly removedSelectionCount = signal(0);
   readonly allOnPageSelected = computed(() => {
     const instances = this.instances();
     const selectedIds = this.selectedIds();
@@ -214,6 +220,7 @@ export class MigrationInstancesStepComponent implements OnDestroy {
       this.instances.set(instances);
       this.totalCount.set(count);
       this.loading.set(false);
+      this.instancesLoadedOnce.set(true);
 
       if (instances.length > 0) {
         this.loadStartTimesForPage(instances);
@@ -237,6 +244,14 @@ export class MigrationInstancesStepComponent implements OnDestroy {
 
       if (criteria && criteria.length > 0 && defId) {
         untracked(() => {
+          const restored = this.initialState()?.filterCriteria;
+          if (restored !== undefined) {
+            this.filterCriteria.set(restored);
+            this.vnIgnoreCase.set(this.initialState()?.vnIgnoreCase ?? false);
+            this.vvIgnoreCase.set(this.initialState()?.vvIgnoreCase ?? false);
+            this.loadInstances$.next();
+            return;
+          }
           const hadProcessDefinition = criteria.some(c => c.field === 'processDefinition');
           const { criteria: filtered, dropped } = firstBusinessKeyOnly(
             criteria.filter(c => c.field !== 'processDefinition' && c.field !== 'state')
@@ -310,15 +325,15 @@ export class MigrationInstancesStepComponent implements OnDestroy {
 
     effect(() => {
       const state = this.initialState();
-      const instances = this.instances();
+      const loaded = this.instancesLoadedOnce();
 
-      if (state && !this.restorationApplied() && instances.length > 0) {
+      if (state && !this.restorationApplied() && loaded) {
         if (state.mode === 'instance' && state.processInstanceIds && state.processInstanceIds.length > 0) {
+          const restoredIds = [...state.processInstanceIds];
           untracked(() => {
-            // The whole selection is restored, including instances selected on other pages
-            this.selectedIds.set(new Set(state.processInstanceIds));
-
+            this.selectedIds.set(new Set(restoredIds));
             this.restorationApplied.set(true);
+            this.verifyRestoredSelection(restoredIds);
           });
         } else if (state.mode === 'query') {
           this.restorationApplied.set(true);
@@ -328,7 +343,29 @@ export class MigrationInstancesStepComponent implements OnDestroy {
   }
 
 
+  private verifyRestoredSelection(ids: string[]): void {
+    this.selectionVerifying.set(true);
+    checkSelectedInstances(this.processInstanceService, ids, this.sourceDefinitionId())
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ removed }) => {
+          this.selectionVerifying.set(false);
+          if (removed.length === 0) return;
+          const selected = new Set(this.selectedIds());
+          removed.forEach(id => selected.delete(id));
+          this.selectedIds.set(selected);
+          this.removedSelectionCount.set(removed.length);
+          this.selectionRemoved.emit(removed);
+        },
+        error: () => {
+          this.selectionVerifying.set(false);
+        }
+      });
+  }
 
+  dismissRemovedSelectionMessage(): void {
+    this.removedSelectionCount.set(0);
+  }
 
   onModeChange(newMode: SelectionMode): void {
     if (newMode === this.mode()) return;
@@ -417,6 +454,10 @@ export class MigrationInstancesStepComponent implements OnDestroy {
     const mode = this.mode();
 
     if (this.loading()) {
+      return true;
+    }
+
+    if (mode === 'instance' && this.selectionVerifying()) {
       return true;
     }
 

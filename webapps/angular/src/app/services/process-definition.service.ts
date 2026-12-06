@@ -156,6 +156,15 @@ export class ProcessDefinitionService {
       .pipe(catchError(() => of(null)));
   }
 
+
+  getProcessDefinitionsByIds(ids: readonly string[]): Observable<ProcessDefinition[]> {
+    if (ids.length === 0) return of([]);
+    const params = new HttpParams()
+      .set('processDefinitionIdIn', ids.join(','))
+      .set('maxResults', ids.length.toString());
+    return this.http.get<ProcessDefinition[]>(`${this.baseUrl}/process-definition`, { params });
+  }
+
   /**
    * Get a process definition by key (latest version)
    */
