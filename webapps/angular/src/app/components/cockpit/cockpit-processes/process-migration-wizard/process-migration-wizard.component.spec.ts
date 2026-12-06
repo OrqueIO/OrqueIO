@@ -12,6 +12,7 @@ import { MigrationService } from '../../../../services/migration.service';
 import { TranslateService } from '../../../../i18n/translate.service';
 import { provideRouter } from '@angular/router';
 import { initTestEnvironment } from '../../../../testing/test-utils';
+import { buildValidationPayload } from './migration-engine-validation.utils';
 
 describe('ProcessMigrationWizardComponent', () => {
   beforeAll(() => { initTestEnvironment(); });
@@ -2846,20 +2847,55 @@ ${Array.from({ length: 300 }, (_, i) => `    <bpmn2:userTask id="Task_${i + 1}"/
     });
 
     it('propagates user choice to validate and execute payload', () => {
-      (component as any).sourceXml.set(xmlWithMultipleEventTypes);
+      vi.useFakeTimers();
+      try {
+        fixture.detectChanges();
+        (component as any).sourceXml.set(xmlWithMultipleEventTypes);
 
-      component.editableInstructions.set([
-        { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: false }
-      ]);
+        // The receive task with a message reference is checked by default
+        const defaultInstructions = [
+          { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: true }
+        ];
+        component.editableInstructions.set(defaultInstructions);
+        component.migrationPlan.set({
+          sourceProcessDefinitionId: 'pd1:1',
+          targetProcessDefinitionId: 'pd1:2',
+          instructions: defaultInstructions
+        });
+        const validatedPlans: any[] = [];
+        migrationService.validateMigrationPlan = vi.fn().mockImplementation((plan: any) => {
+          validatedPlans.push(plan);
+          return of({ instructionReports: [] });
+        });
+        migrationService.executeMigration = vi.fn().mockReturnValue(of({}));
 
-      const planWithUserChoice = {
-        sourceProcessDefinitionId: 'pd1:1',
-        targetProcessDefinitionId: 'pd1:2',
-        instructions: component.editableInstructions()
-      };
+        // The user unchecks it in the popover
+        component.onUpdateEventTriggerChange({ sourceActivityId: 'ReceiveTask_WithRef', value: false });
 
-      expect(planWithUserChoice.instructions[0].updateEventTrigger).toBe(false);
+        // Validation request (sent after the two 250 ms debounces) carries the user choice
+        vi.advanceTimersByTime(500);
+        expect(validatedPlans.length).toBeGreaterThan(0);
+        expect(validatedPlans[validatedPlans.length - 1].instructions[0].updateEventTrigger).toBe(false);
 
+        // A regenerated plan keeps the user choice instead of the default
+        const regenerated = (component as any).applyUpdateEventTriggerFlags([
+          { sourceActivityIds: ['ReceiveTask_WithRef'], targetActivityIds: ['ReceiveTask_WithRef'], updateEventTrigger: true }
+        ]);
+        expect(regenerated[0].updateEventTrigger).toBe(false);
+
+        // Execution payload, built from migrationPlan as the Confirm step does, carries it too
+        const payload = {
+          migrationPlan: buildValidationPayload(component.migrationPlan()!, []),
+          processInstanceIds: ['pi-1'],
+          skipCustomListeners: false,
+          skipIoMappings: false
+        };
+        component.onConfirmNext({ mode: 'sync', totalCount: 1, payload });
+        expect(migrationService.executeMigration).toHaveBeenCalledTimes(1);
+        expect(migrationService.executeMigration.mock.calls[0][0].migrationPlan.instructions[0].updateEventTrigger).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
