@@ -35,11 +35,13 @@
     </dependencies>
   </dependencyManagement>
 
-  <scm>
-    <url>http://github.com/orqueio/orqueio</url>
-    <connection>scm:git:git@github.com:orqueio/orqueio-external-task-client-java.git</connection>
-    <developerConnection>scm:git:git@github.com:orqueio/orqueio.git</developerConnection>
-    <tag>HEAD</tag>
+  <scm child.scm.url.inherit.append.path="false"
+       child.scm.connection.inherit.append.path="false"
+       child.scm.developerConnection.inherit.append.path="false">
+      <url>https://github.com/OrqueIO/OrqueIO</url>
+      <connection>scm:git:https://github.com/OrqueIO/OrqueIO.git</connection>
+      <developerConnection>scm:git:git@github.com:OrqueIO/OrqueIO.git</developerConnection>
+      <tag>HEAD</tag>
   </scm>
 
 </project>
