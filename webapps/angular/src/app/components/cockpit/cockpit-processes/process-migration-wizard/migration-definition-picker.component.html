@@ -1,0 +1,186 @@
+<div class="picker-side">
+  <span class="picker-label" [id]="side() + '-picker-label'">
+    {{ (side() === 'source' ? 'migration.source' : 'migration.target') | translate }}
+  </span>
+
+  <div class="picker-controls">
+    <!-- Process selector -->
+    <div class="process-picker">
+      <button
+        #processTrigger
+        type="button"
+        class="picker-trigger process-trigger"
+        [class.open]="processOpen()"
+        [id]="keyId()"
+        role="combobox"
+        aria-haspopup="listbox"
+        [attr.aria-expanded]="processOpen()"
+        [attr.aria-controls]="listboxId()"
+        [attr.aria-label]="(side() === 'source' ? 'migration.picker.sourceProcess' : 'migration.picker.targetProcess') | translate"
+        data-testid="process-trigger"
+        (click)="toggleProcessList()"
+        (keydown)="onTriggerKeydown($event)">
+        @if (selectedProcess(); as process) {
+          <span class="process-icon" aria-hidden="true"><fa-icon [icon]="faProcess"></fa-icon></span>
+          <span class="trigger-text" data-testid="process-trigger-name">{{ process.name }}</span>
+        } @else if (selectedKey()) {
+          <span class="process-icon" aria-hidden="true"><fa-icon [icon]="faProcess"></fa-icon></span>
+          <span class="trigger-text" data-testid="process-trigger-name">{{ selectedKey() }}</span>
+        } @else {
+          <fa-icon [icon]="faSearch" class="trigger-search-icon" aria-hidden="true"></fa-icon>
+          <span class="trigger-text placeholder">{{ 'migration.picker.placeholder' | translate }}</span>
+        }
+        <fa-icon [icon]="faChevronDown" class="trigger-chevron" aria-hidden="true"></fa-icon>
+      </button>
+
+      @if (processOpen()) {
+        <div class="process-popup" data-testid="process-popup" (focusout)="onProcessFocusOut($event)">
+          <div class="popup-search">
+            <fa-icon [icon]="faSearch" class="popup-search-icon" aria-hidden="true"></fa-icon>
+            <input
+              #searchInput
+              type="text"
+              class="popup-search-input"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="true"
+              [attr.aria-controls]="listboxId()"
+              [attr.aria-activedescendant]="activeOptionId()"
+              [attr.aria-label]="'migration.picker.searchLabel' | translate"
+              [placeholder]="'migration.picker.searchPlaceholder' | translate"
+              autocomplete="off"
+              spellcheck="false"
+              data-testid="process-search"
+              [value]="query()"
+              (input)="onQueryInput($any($event.target).value)"
+              (keydown)="onSearchKeydown($event)">
+            <span class="popup-count" data-testid="process-count" aria-live="polite">
+              {{ 'migration.picker.count' | translate:{ count: '' + filteredProcesses().length, total: '' + processes().length } }}
+            </span>
+          </div>
+
+          <div class="popup-filters" role="group" [attr.aria-label]="'migration.picker.filters' | translate">
+            <button type="button" class="filter-pill" data-testid="filter-all"
+                    [class.active]="filter() === 'all'" [attr.aria-pressed]="filter() === 'all'"
+                    (click)="setFilter('all')">
+              {{ 'migration.picker.filterAll' | translate }}
+            </button>
+            <button type="button" class="filter-pill" data-testid="filter-running"
+                    [class.active]="filter() === 'running'" [attr.aria-pressed]="filter() === 'running'"
+                    (click)="setFilter('running')">
+              {{ 'migration.picker.filterRunning' | translate }}
+            </button>
+            @if (side() === 'target') {
+              <button type="button" class="filter-pill" data-testid="filter-same"
+                      [class.active]="filter() === 'same'" [attr.aria-pressed]="filter() === 'same'"
+                      [disabled]="!sourceKey()"
+                      (click)="setFilter('same')">
+                {{ 'migration.picker.filterSameAsSource' | translate }}
+              </button>
+            }
+          </div>
+
+          <ul class="popup-list" role="listbox" [id]="listboxId()"
+              [attr.aria-labelledby]="side() + '-picker-label'" data-testid="process-listbox">
+            @for (option of filteredProcesses(); track option.key; let i = $index) {
+              <li class="popup-option"
+                  role="option"
+                  [id]="processOptionId(i)"
+                  [class.active]="i === activeIndex()"
+                  [class.selected]="option.key === selectedKey()"
+                  [attr.aria-selected]="option.key === selectedKey()"
+                  data-testid="process-option"
+                  (mousedown)="$event.preventDefault()"
+                  (mouseenter)="activeIndex.set(i)"
+                  (click)="selectProcess(option)">
+                <span class="process-icon" aria-hidden="true"><fa-icon [icon]="faProcess"></fa-icon></span>
+                <span class="option-name" data-testid="process-option-name" [attr.title]="option.name">@for (part of nameParts(option.name); track $index) {@if (part.match) {<mark class="option-match">{{ part.text }}</mark>} @else {<span>{{ part.text }}</span>}}</span>
+                <span class="option-versions" data-testid="process-option-versions">
+                  {{ (option.versionCount === 1 ? 'migration.picker.versionsOne' : 'migration.picker.versionsMany') | translate:{ count: '' + option.versionCount } }}
+                </span>
+                <span class="option-running" [class.none]="option.runningInstances === 0" data-testid="process-option-running">
+                  {{ 'migration.picker.running' | translate:{ count: '' + option.runningInstances } }}
+                </span>
+                <span class="option-check" aria-hidden="true">
+                  @if (option.key === selectedKey()) {
+                    <fa-icon [icon]="faCheck"></fa-icon>
+                  }
+                </span>
+              </li>
+            } @empty {
+              <li class="popup-empty" role="presentation" data-testid="process-no-match">
+                @if (query().trim()) {
+                  {{ 'migration.picker.noMatch' | translate:{ query: query().trim() } }}
+                } @else {
+                  {{ 'migration.picker.noMatchFilter' | translate }}
+                }
+              </li>
+            }
+          </ul>
+
+          <div class="popup-footer" aria-hidden="true">{{ 'migration.picker.keyboardHint' | translate }}</div>
+        </div>
+      }
+    </div>
+
+    <!-- Version selector -->
+    <div class="version-picker">
+      <button
+        #versionTrigger
+        type="button"
+        class="picker-trigger version-trigger"
+        [class.open]="versionOpen()"
+        [id]="versionId()"
+        role="combobox"
+        aria-haspopup="listbox"
+        [attr.aria-expanded]="versionOpen()"
+        [attr.aria-controls]="versionListboxId()"
+        [attr.aria-activedescendant]="activeVersionOptionId()"
+        [attr.aria-label]="(side() === 'source' ? 'migration.sourceVersion' : 'migration.targetVersion') | translate"
+        [disabled]="versionDisabled()"
+        data-testid="version-trigger"
+        (click)="toggleVersionList()"
+        (keydown)="onVersionKeydown($event)"
+        (blur)="closeVersionList(false)">
+        @if (selectedVersion() !== null && selectedKey()) {
+          <span class="trigger-text" data-testid="version-trigger-value">v{{ selectedVersion() }}</span>
+          @if (selectedVersion() === latestVersion()) {
+            <span class="latest-badge" data-testid="version-latest-badge">{{ 'common.latest' | translate }}</span>
+          }
+        } @else {
+          <span class="trigger-text placeholder">{{ 'migration.selectVersion' | translate }}</span>
+        }
+        <fa-icon [icon]="faChevronDown" class="trigger-chevron" aria-hidden="true"></fa-icon>
+      </button>
+
+      @if (versionOpen()) {
+        <ul class="version-popup popup-list" role="listbox" [id]="versionListboxId()"
+            [attr.aria-label]="(side() === 'source' ? 'migration.sourceVersion' : 'migration.targetVersion') | translate"
+            data-testid="version-listbox">
+          @for (def of versions(); track def.id; let i = $index) {
+            <li class="popup-option version-option"
+                role="option"
+                [id]="versionOptionId(i)"
+                [class.active]="i === versionActiveIndex()"
+                [class.selected]="def.version === selectedVersion()"
+                [attr.aria-selected]="def.version === selectedVersion()"
+                data-testid="version-option"
+                (mousedown)="$event.preventDefault()"
+                (mouseenter)="versionActiveIndex.set(i)"
+                (click)="selectVersion(def.version)">
+              <span class="option-name">v{{ def.version }}</span>
+              @if (i === 0) {
+                <span class="latest-badge">{{ 'common.latest' | translate }}</span>
+              }
+              <span class="option-check" aria-hidden="true">
+                @if (def.version === selectedVersion()) {
+                  <fa-icon [icon]="faCheck"></fa-icon>
+                }
+              </span>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  </div>
+</div>
