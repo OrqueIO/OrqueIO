@@ -98,9 +98,48 @@
       <!-- Count text (simple paragraph, not a banner) -->
       <p class="count-text">
         {{ 'migration.confirm.summaryIntro' | translate }}
-        <strong class="count-number">{{ instancesState().totalCount }}</strong>
+        <strong class="count-number">{{ displayedCount() }}</strong>
         {{ 'migration.confirm.instanceWord' | translate }}
       </p>
+
+      <!-- Selected instances that no longer exist were removed from the selection -->
+      @if (removedSelectionCount() > 0) {
+        <div class="count-mismatch-banner selection-removed-banner" role="alert" data-testid="migration-selection-removed">
+          <fa-icon [icon]="faExclamationTriangle" class="banner-icon"></fa-icon>
+          <div class="banner-content">
+            <span>{{ 'migration.selection.removed' | translate:{ count: '' + removedSelectionCount() } }}</span>
+            @if (verifiedInstanceIds()?.length === 0) {
+              <span class="selection-none-left">{{ 'migration.selection.noneLeft' | translate }}</span>
+            }
+          </div>
+          <button
+            type="button"
+            class="selection-banner-close"
+            (click)="dismissRemovedSelectionMessage()"
+            [attr.aria-label]="'migration.fallbackBanner.dismiss' | translate">
+            &#x2715;
+          </button>
+        </div>
+      }
+
+      @if (queryNoneLeft()) {
+        <div class="validation-banner validation-banner--error" role="alert" data-testid="migration-query-none-left">
+          <fa-icon [icon]="faTimes" class="banner-icon"></fa-icon>
+          <span>{{ 'migration.query.noneLeft' | translate }}</span>
+        </div>
+      }
+
+      @if (selectionCheckFailed()) {
+        <div class="validation-banner validation-banner--error" role="alert" data-testid="migration-selection-check-failed">
+          <fa-icon [icon]="faTimes" class="banner-icon"></fa-icon>
+          <div class="banner-content">
+            <span>{{ 'migration.selection.checkFailed' | translate }}</span>
+          </div>
+          <button type="button" class="selection-check-retry" (click)="retrySelectionCheck()">
+            {{ 'common.retry' | translate }}
+          </button>
+        </div>
+      }
 
       <!-- Count mismatch banner -->
       @if (countMismatch()) {
@@ -297,13 +336,13 @@
       <button
         type="button"
         class="btn btn-primary"
+        data-testid="migration-execute-button"
         [disabled]="!canExecute() || executing()"
         [attr.aria-disabled]="!canExecute() || executing() ? 'true' : 'false'"
         (click)="onExecute()">
-        @if (executing()) {
+        @if (executing() || selectionVerifying()) {
           <fa-icon [icon]="faSpinner" [animation]="'spin'" class="btn-icon"></fa-icon>
-        }
-        @if (!executing()) {
+        } @else {
           <fa-icon [icon]="faCheck" class="btn-icon"></fa-icon>
         }
         {{ 'migration.confirm.executeMigration' | translate }}

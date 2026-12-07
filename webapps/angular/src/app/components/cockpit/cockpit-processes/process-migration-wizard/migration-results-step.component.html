@@ -2,6 +2,168 @@
   <!-- Gray panel wrapping all content (matching steps 3 & 4) -->
   <div class="results-step-panel">
     <div class="results-step-content">
+      @if (selectionCheckFailed()) {
+        <div class="results-notice results-notice--error" role="alert" data-testid="results-selection-check-failed">
+          <fa-icon [icon]="faExclamationTriangle" class="results-notice-icon"></fa-icon>
+          <span>{{ 'migration.selection.checkFailed' | translate }}</span>
+        </div>
+      }
+
+      @if (showSkippedLayout()) {
+        <!-- Result card when selected instances were skipped -->
+        <section class="results-summary-card" data-testid="results-summary-card"
+                 [attr.aria-labelledby]="'results-summary-title'">
+          <div class="results-summary-body">
+            <header class="results-summary-header">
+              <div class="results-summary-icon" aria-hidden="true">
+                <fa-icon [icon]="faCheck"></fa-icon>
+              </div>
+              <div class="results-summary-heading">
+                <h2 class="results-summary-title" id="results-summary-title" data-testid="results-summary-title">
+                  {{ (isAsync() ? 'migration.results.skipped.titleAsync' : 'migration.results.skipped.titleSync')
+                      | translate:{ count: '' + skippedCount() } }}
+                </h2>
+                <p class="results-summary-subtitle" data-testid="results-summary-subtitle">
+                  {{ targetKey() || '' }}
+                  <strong class="results-summary-version">v{{ sourceVersion() || 0 }}</strong>
+                  →
+                  <strong class="results-summary-version">v{{ targetVersion() || 0 }}</strong>
+                  · {{ (isAsync() ? 'migration.results.mode.async' : 'migration.results.mode.sync') | translate }}
+                  · {{ completedTime() }}
+                </p>
+              </div>
+            </header>
+
+            <div class="results-tiles" data-testid="results-tiles">
+              <div class="results-tile" data-testid="results-tile-selected">
+                <span class="results-tile-label">{{ 'migration.results.summary.selected' | translate }}</span>
+                <span class="results-tile-value">{{ selectedTile() }}</span>
+              </div>
+              <div class="results-tile" data-testid="results-tile-migrated">
+                <span class="results-tile-label">
+                  <span class="results-dot results-dot--migrated" aria-hidden="true"></span>
+                  {{ (isAsync() ? 'migration.results.summary.inBatch' : 'migration.results.summary.migrated') | translate }}
+                </span>
+                <span class="results-tile-value">{{ migratedTile() }}</span>
+              </div>
+              <div class="results-tile" data-testid="results-tile-skipped">
+                <span class="results-tile-label">
+                  <span class="results-dot results-dot--skipped" aria-hidden="true"></span>
+                  {{ 'migration.results.summary.skipped' | translate }}
+                </span>
+                <span class="results-tile-value">{{ skippedCount() }}</span>
+              </div>
+            </div>
+
+            <div class="results-bar" role="img" data-testid="results-bar"
+                 [attr.aria-label]="(isAsync() ? 'migration.results.skipped.barAsync' : 'migration.results.skipped.bar') | translate:{
+                   migrated: '' + migratedTile(), selected: '' + selectedTile(), skipped: '' + skippedCount() }">
+              <span class="results-bar-migrated" data-testid="results-bar-migrated" [style.width.%]="migratedPercent()"></span>
+              <span class="results-bar-skipped" data-testid="results-bar-skipped" [style.width.%]="skippedPercent()"></span>
+            </div>
+
+            <details class="skipped-box" data-testid="skipped-box" [open]="skippedOpen()" (toggle)="onSkippedToggle($event)">
+              <summary class="skipped-box-summary">
+                <fa-icon [icon]="faExclamationTriangle" class="skipped-box-icon" aria-hidden="true"></fa-icon>
+                <span class="skipped-box-heading">
+                  <span class="skipped-box-title" data-testid="skipped-box-title">
+                    {{ 'migration.results.skipped.boxTitle' | translate:{ count: '' + skippedCount() } }}
+                  </span>
+                  <span class="skipped-box-text" data-testid="skipped-box-text">
+                    @if (isQueryMode()) {
+                      {{ 'migration.results.skipped.boxTextQuery' | translate:{ count: '' + skippedCount(), matched: '' + selectedTile() } }}
+                    } @else {
+                      {{ 'migration.results.skipped.boxText' | translate }}
+                    }
+                  </span>
+                </span>
+                @if (!isQueryMode()) {
+                  <span class="skipped-box-toggle" data-testid="skipped-box-toggle">
+                    {{ (skippedOpen() ? 'migration.results.skipped.hideDetails' : 'migration.results.skipped.showDetails') | translate }}
+                    <fa-icon [icon]="faChevronDown" class="skipped-box-chevron" [class.skipped-box-chevron--open]="skippedOpen()" aria-hidden="true"></fa-icon>
+                  </span>
+                }
+              </summary>
+
+              @if (!isQueryMode()) {
+                <div class="skipped-box-content">
+                  <div class="skipped-table-wrapper" data-testid="skipped-table-wrapper"
+                       [class.skipped-table-wrapper--scroll]="skippedTableScrolls()"
+                       [attr.tabindex]="skippedTableScrolls() ? 0 : null">
+                    <table class="skipped-table" data-testid="skipped-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{{ 'migration.results.skipped.instanceId' | translate }}</th>
+                          <th scope="col">{{ 'migration.results.skipped.reason' | translate }}</th>
+                          <th scope="col"><span class="visually-hidden">{{ 'migration.results.skipped.copyId' | translate }}</span></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (id of removedIds(); track id) {
+                          <tr data-testid="skipped-row">
+                            <td class="skipped-id">{{ id }}</td>
+                            <td>
+                              @if (reasonOf(id); as reason) {
+                                <span class="skipped-reason" data-testid="skipped-reason"><span class="skipped-reason-dot" aria-hidden="true"></span>{{ reason.key | translate:(reason.params ?? {}) }}</span>
+                              }
+                            </td>
+                            <td class="skipped-copy-cell">
+                              <button type="button" class="skipped-copy-btn" data-testid="skipped-copy-btn"
+                                      [attr.aria-label]="'migration.results.skipped.copyId' | translate"
+                                      [attr.title]="'migration.results.skipped.copyId' | translate"
+                                      (click)="copyId(id)">
+                                <fa-icon [icon]="copiedId() === id ? faCheck : faCopy" aria-hidden="true"></fa-icon>
+                              </button>
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="skipped-box-actions">
+                    @if (allCopied()) {
+                      <span class="skipped-copied" role="status" data-testid="skipped-copied">{{ 'migration.results.skipped.copied' | translate }}</span>
+                    }
+                    <button type="button" class="skipped-copy-all" data-testid="skipped-copy-all" (click)="copyAllIds()">
+                      <fa-icon [icon]="faCopy" class="btn-icon" aria-hidden="true"></fa-icon>
+                      {{ 'migration.results.skipped.copyAll' | translate }}
+                    </button>
+                  </div>
+                </div>
+              }
+            </details>
+
+            <p class="results-mode-note" data-testid="results-mode-note">
+              <fa-icon [icon]="faInfoCircle" class="results-mode-note-icon" aria-hidden="true"></fa-icon>
+              @if (isAsync()) {
+                <span>
+                  {{ 'migration.results.asyncStarted.message' | translate }}<a class="results-batch-link" data-testid="results-batch-link"
+                    [routerLink]="['/cockpit/batch']" [queryParams]="{ details: getBatchId(), type: 'runtime' }"><code>{{ getBatchId() }}</code></a>{{ 'migration.results.asyncStarted.messageEnd' | translate }}
+                  {{ 'migration.results.asyncStarted.subtext' | translate }}
+                </span>
+              } @else {
+                <span>{{ 'migration.results.note.sync' | translate }}</span>
+              }
+            </p>
+          </div>
+
+          <footer class="results-summary-footer">
+            <button type="button" class="btn btn-ghost results-summary-btn" (click)="onStartNewMigration()" data-testid="start-new-migration-btn">
+              {{ 'migration.results.syncDone.startNewMigration' | translate }}
+            </button>
+            @if (isAsync()) {
+              <a class="btn btn-primary results-summary-btn" [routerLink]="['/cockpit/batch']"
+                 [queryParams]="{ details: getBatchId(), type: 'runtime' }" data-testid="observe-progress-link">
+                {{ 'migration.results.asyncStarted.observeProgress' | translate }}
+              </a>
+            } @else {
+              <a class="btn btn-primary results-summary-btn" [routerLink]="getTargetInstancesLink()" data-testid="view-migrated-instances-link">
+                {{ 'migration.results.syncDone.viewMigratedInstances' | translate }}
+              </a>
+            }
+          </footer>
+        </section>
+      } @else {
       <!-- Single white card -->
       <div class="results-card">
         @switch (result().kind) {
@@ -54,7 +216,7 @@
                   } }}
                 </p>
               }
-              <p class="result-subtext">{{ 'migration.results.syncDone.subtext' | translate }}</p>
+              <p class="result-subtext" data-testid="sync-done-subtext">{{ 'migration.results.syncDone.subtext' | translate }}</p>
             </div>
           }
           @case ('plan-invalid') {
@@ -224,9 +386,11 @@
           }
         }
       </div>
+      }
     </div>
 
-    <!-- Footer buttons (outside card, inside gray panel) -->
+    <!-- Footer buttons (outside card, inside gray panel); the summary card has its own footer -->
+    @if (!showSkippedLayout()) {
     <div class="step-footer">
       <div class="footer-left">
         @if (result().kind === 'async-started' || result().kind === 'sync-done') {
@@ -310,5 +474,6 @@
         }
       </div>
     </div>
+    }
   </div>
 </div>

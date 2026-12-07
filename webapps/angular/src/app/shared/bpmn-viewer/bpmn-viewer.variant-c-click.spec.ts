@@ -19,6 +19,9 @@ vi.mock('bpmn-js/lib/NavigatedViewer', () => {
             if (id === 'Sub_MI_Parent_Source') {
               return { id: 'Sub_MI_Parent_Source', type: 'bpmn:SubProcess', businessObject: { name: 'Parallel subprocess' } };
             }
+            if (id === 'Task_Regular') {
+              return { id: 'Task_Regular', type: 'bpmn:Task', businessObject: { name: 'Regular Task' } };
+            }
             return null;
           },
           getAll: () => [],

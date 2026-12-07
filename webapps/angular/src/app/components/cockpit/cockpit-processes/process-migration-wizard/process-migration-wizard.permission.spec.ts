@@ -130,6 +130,8 @@ describe('ProcessMigrationWizardComponent - MIGRATE_INSTANCE check at step 1', (
     Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
       .find(b => (b.textContent ?? '').includes(en['migration.setVariables']))!;
   const text = (el: HTMLElement | null): string => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const unverifiedWarning = (): HTMLElement | null =>
+    fixture.nativeElement.querySelector('[data-testid="migration-permission-unverified"]');
 
   it('checks MIGRATE_INSTANCE on the source and target keys as soon as both are chosen by hand', () => {
     open();
@@ -211,12 +213,45 @@ describe('ProcessMigrationWizardComponent - MIGRATE_INSTANCE check at step 1', (
     expect(setVariablesButton().getAttribute('title')).toBe(en['migration.addAtLeastOneMapping']);
   });
 
-  it('a failed check (null) does not block: current behaviour', () => {
+  it('a failed check (null) does not block, and says the engine will check at execution', () => {
     answers = { OrderProcess: null, InvoiceProcess: null };
     open();
     select(['OrderProcess', 1], ['InvoiceProcess', 1]);
     expect(banner()).toBeNull();
     expect(component.setVariablesDisabledReason()).toBe('migration.addAtLeastOneMapping');
+    expect(text(unverifiedWarning())).toBe(en['migration.permission.unverified']);
+  });
+
+  it('a failed check on the target only (null) shows the same warning', () => {
+    answers = { InvoiceProcess: null };
+    open();
+    select(['OrderProcess', 1], ['InvoiceProcess', 1]);
+    expect(banner()).toBeNull();
+    expect(text(unverifiedWarning())).toBe(en['migration.permission.unverified']);
+  });
+
+  it('allowed on both (true): no warning', () => {
+    open();
+    select(['OrderProcess', 1], ['InvoiceProcess', 1]);
+    expect(unverifiedWarning()).toBeNull();
+  });
+
+  it('a real denial (false) keeps blocking, with the error banner and without the warning', () => {
+    answers = { OrderProcess: false, InvoiceProcess: null };
+    open();
+    select(['OrderProcess', 1], ['InvoiceProcess', 1]);
+    expect(banner()).not.toBeNull();
+    expect(component.setVariablesDisabledReason()).toBe('migration.permission.missing');
+    expect(unverifiedWarning()).toBeNull();
+  });
+
+  it('the warning is only shown at step 1', () => {
+    answers = { OrderProcess: null };
+    open();
+    select(['OrderProcess', 1], ['InvoiceProcess', 1]);
+    component.currentStep.set(2);
+    fixture.detectChanges();
+    expect(unverifiedWarning()).toBeNull();
   });
 
   it('choosing an allowed target removes the banner', () => {
@@ -267,10 +302,11 @@ describe('ProcessMigrationWizardComponent - MIGRATE_INSTANCE check at step 1', (
       expect(text(banner())).toContain('MIGRATE_INSTANCE is missing on Order Process.');
     });
 
-    it('a network error does not block', () => {
+    it('a network error does not block, and shows the warning', () => {
       selectWithEngine(() => 'network-error');
       expect(banner()).toBeNull();
       expect(component.setVariablesDisabledReason()).toBe('migration.addAtLeastOneMapping');
+      expect(text(unverifiedWarning())).toBe(en['migration.permission.unverified']);
     });
   });
 });

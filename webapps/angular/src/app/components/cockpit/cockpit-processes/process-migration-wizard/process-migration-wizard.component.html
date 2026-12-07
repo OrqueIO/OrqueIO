@@ -70,6 +70,13 @@
         </div>
       }
 
+      @if (permissionUnverified()) {
+        <div class="entry-warning migration-permission-unverified" role="status" data-testid="migration-permission-unverified">
+          <fa-icon [icon]="faExclamationTriangle" class="entry-warning-icon"></fa-icon>
+          <span class="fallback-banner-message">{{ 'migration.permission.unverified' | translate }}</span>
+        </div>
+      }
+
       @if (showEntryBanner() && entryContext(); as ctx) {
         <div class="fallback-banner" role="status" data-testid="migration-entry-banner">
           <svg class="fallback-banner-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
@@ -385,7 +392,8 @@
             [initialVvIgnoreCase]="linkVvIgnoreCase()"
             [initialState]="instancesStepState()"
             (back)="onSelectInstancesBack($event)"
-            (next)="onSelectInstancesNext($event)">
+            (next)="onSelectInstancesNext($event)"
+            (selectionRemoved)="onInstancesSelectionRemoved($event)">
           </app-migration-instances-step>
         </div>
       }
@@ -399,8 +407,11 @@
             [sourceXml]="sourceXml()"
             [targetXml]="targetXml()"
             [initialState]="confirmStepState()"
+            [previouslyRemovedIds]="removedInstanceIds()"
+            (queryCounted)="onConfirmQueryCounted($event)"
             (back)="onConfirmBack($event)"
-            (next)="onConfirmNext($event)">
+            (next)="onConfirmNext($event)"
+            (selectionChanged)="onConfirmSelectionChanged($event)">
           </app-migration-confirm-step>
         </div>
       }
@@ -412,9 +423,14 @@
             [sourceXml]="sourceXml()"
             [targetXml]="targetXml()"
             [targetKey]="targetKey()"
+            [sourceKey]="sourceKey()"
             [targetVersion]="targetVersion()"
             [sourceVersion]="sourceVersion()"
             [isRetrying]="executing()"
+            [removedIds]="removedInstanceIds()"
+            [queryCounts]="queryCounts()"
+            [sentCount]="lastConfirmData()?.payload?.processInstanceIds?.length ?? null"
+            [selectionCheckFailed]="retrySelectionCheckFailed()"
             (startNewMigration)="onStartNewMigration()"
             (backToMapping)="onBackToMapping()"
             (backToInstances)="onBackToInstances()"

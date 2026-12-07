@@ -634,15 +634,7 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
 
           statusHtml.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.ngZone.run(() => {
-              const shouldShowPopover = badge.migrationStatus === 'invalid' || this.shouldShowValidPopover(badge.activityId);
-              if (shouldShowPopover) {
-                this.showMappingPopover(badge.activityId, badge.migrationStatus!, statusHtml, badge);
-              }
-              if (badge.migrationStatus === 'valid') {
-                this.selectMappedActivity.emit(badge.activityId);
-              }
-            });
+            this.ngZone.run(() => this.onMigrationBadgeClick(badge, statusHtml));
           });
         } else {
           statusHtml.disabled = true;
@@ -1167,13 +1159,30 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   }
 
 
+  /**
+   * Click on a migration badge: an invalid mapping always shows its errors; a valid one only
+   * opens a popover when there is something to show in it, and selects the mapping arrow.
+   */
+  private onMigrationBadgeClick(badge: ActivityBadge, anchor: HTMLElement): void {
+    const shouldShowPopover = badge.migrationStatus === 'invalid' || this.shouldShowValidPopover(badge.activityId);
+    if (shouldShowPopover) {
+      this.showMappingPopover(badge.activityId, badge.migrationStatus!, anchor, badge);
+    }
+    if (badge.migrationStatus === 'valid') {
+      this.selectMappedActivity.emit(badge.activityId);
+    }
+  }
+
   private shouldShowValidPopover(activityId: string): boolean {
     const element = this.getElement(activityId);
     if (element !== null && this.isEventType(element.type) && this.isSourceViewer) {
-      if (element.type === 'bpmn:EventBasedGateway') {
-        return false;
+      // A valid mapping popover only shows the "Update event trigger" checkbox or the note
+      // explaining why it is unavailable. Elements with neither (event-based gateway,
+      // intermediate throw event, plain start/end event...) would open an empty popover.
+      const state = getEventTriggerState(this.getBpmnDomElement(activityId));
+      if (state.available || state.unavailableReason) {
+        return true;
       }
-      return true;
     }
 
     if (element !== null && element.type === 'bpmn:UserTask' && this.isSourceViewer

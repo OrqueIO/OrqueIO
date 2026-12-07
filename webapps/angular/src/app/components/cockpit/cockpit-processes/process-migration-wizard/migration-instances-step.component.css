@@ -199,6 +199,22 @@
   font-weight: 400;
 }
 
+.selection-removed-close {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  opacity: 0.7;
+}
+
+.selection-removed-close:hover {
+  opacity: 1;
+}
+
 /* Responsive: text wraps on small screens */
 @media (max-width: 700px) {
   .query-warning-banner {

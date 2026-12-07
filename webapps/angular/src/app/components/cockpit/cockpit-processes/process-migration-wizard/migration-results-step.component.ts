@@ -1,12 +1,42 @@
-import { Component, ChangeDetectionStrategy, input, output, signal } from '@angular/core';
+import {
+  Component, ChangeDetectionStrategy, input, output, signal, computed, effect, untracked, inject, DestroyRef
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
-import { faSpinner, faCheckCircle, faExclamationTriangle, faPencilAlt } from '@fortawesome/free-solid-svg-icons';
+import {
+  faSpinner, faCheckCircle, faExclamationTriangle, faPencilAlt, faInfoCircle, faCopy, faCheck, faChevronDown
+} from '@fortawesome/free-solid-svg-icons';
 
 import { TranslatePipe } from '../../../../i18n/translate.pipe';
+import { ProcessInstanceService } from '../../../../services/process-instance.service';
+import { ProcessDefinitionService, ProcessDefinition } from '../../../../services/process-definition.service';
+import { forkJoin, of, catchError } from 'rxjs';
 import { MigrationExecutionResult } from './migration-execution-result.model';
 import { formatErrorMessage, FormattedError } from './migration-error-formatter.utils';
+
+export interface QueryCounts {
+  matched: number;
+  migrated: number;
+}
+
+export interface SkippedReason {
+  key: string;
+  params?: Record<string, string>;
+}
+
+export function historicStateReason(state: string | null | undefined): SkippedReason {
+  switch (state) {
+    case 'COMPLETED': return { key: 'migration.results.skipped.reasonCompleted' };
+    case 'EXTERNALLY_TERMINATED': return { key: 'migration.results.skipped.reasonDeleted' };
+    case 'INTERNALLY_TERMINATED': return { key: 'migration.results.skipped.reasonTerminated' };
+    default: return { key: 'migration.results.skipped.reasonEnded' };
+  }
+}
+
+export const SKIPPED_TABLE_SCROLL_THRESHOLD = 10;
+
+export const COPIED_FEEDBACK_MS = 2000;
 
 @Component({
   selector: 'app-migration-results-step',
@@ -22,13 +52,74 @@ import { formatErrorMessage, FormattedError } from './migration-error-formatter.
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class MigrationResultsStepComponent {
+  private processInstanceService = inject(ProcessInstanceService);
+  private processDefinitionService = inject(ProcessDefinitionService);
+  private destroyRef = inject(DestroyRef);
+
   readonly result = input.required<MigrationExecutionResult>();
   readonly sourceXml = input<string | null>(null);
   readonly targetXml = input<string | null>(null);
   readonly targetKey = input<string | null>(null);
+  readonly sourceKey = input<string | null>(null);
   readonly targetVersion = input<number | null>(null);
   readonly sourceVersion = input<number | null>(null);
   readonly isRetrying = input<boolean>(false);
+  readonly removedIds = input<string[]>([]);
+  readonly sentCount = input<number | null>(null);
+  readonly queryCounts = input<QueryCounts | null>(null);
+  readonly selectionCheckFailed = input<boolean>(false);
+
+  readonly selectedCount = computed(() => (this.sentCount() ?? 0) + this.removedIds().length);
+  readonly queryDecreased = computed(() => {
+    const counts = this.queryCounts();
+    const kind = this.result().kind;
+    return !!counts && counts.migrated < counts.matched && (kind === 'sync-done' || kind === 'async-started');
+  });
+  readonly isDone = computed(() => {
+    const kind = this.result().kind;
+    return kind === 'sync-done' || kind === 'async-started';
+  });
+  readonly isAsync = computed(() => this.result().kind === 'async-started');
+  readonly isQueryMode = computed(() => this.queryCounts() !== null);
+  readonly skippedCount = computed(() => {
+    if (this.isQueryMode()) {
+      const counts = this.queryCounts()!;
+      return Math.max(counts.matched - counts.migrated, 0);
+    }
+    return this.removedIds().length;
+  });
+  readonly showSkippedLayout = computed(() => this.isDone() && this.skippedCount() > 0);
+  readonly selectedTile = computed(() =>
+    this.isQueryMode() ? this.queryCounts()!.matched : this.selectedCount());
+  readonly migratedTile = computed(() => this.migratedCount() ?? 0);
+  readonly migratedPercent = computed(() => {
+    const total = this.migratedTile() + this.skippedCount();
+    return total > 0 ? (this.migratedTile() / total) * 100 : 0;
+  });
+  readonly skippedPercent = computed(() => 100 - this.migratedPercent());
+  readonly skippedTableScrolls = computed(() => this.removedIds().length > SKIPPED_TABLE_SCROLL_THRESHOLD);
+
+  readonly completedAt = signal<Date | null>(null);
+  readonly completedTime = computed(() => {
+    const at = this.completedAt();
+    return at ? at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+  });
+
+  readonly skippedReasons = signal<Map<string, SkippedReason>>(new Map());
+  private reasonsKey: string | null = null;
+
+  readonly skippedOpen = signal(true);
+  readonly copiedId = signal<string | null>(null);
+  readonly allCopied = signal(false);
+  private copiedTimer: ReturnType<typeof setTimeout> | null = null;
+  private allCopiedTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly migratedCount = computed<number | null>(() => {
+    const result = this.result();
+    if (result.kind === 'sync-done') return result.count ?? this.sentCount();
+    if (result.kind === 'async-started' && this.queryCounts()) return this.queryCounts()!.migrated;
+    if (result.kind === 'async-started') return this.sentCount();
+    return null;
+  });
   readonly startNewMigration = output<void>();
   readonly backToMapping = output<void>();
   readonly backToInstances = output<void>();
@@ -39,6 +130,109 @@ export class MigrationResultsStepComponent {
   readonly faCheckCircle = faCheckCircle;
   readonly faExclamationTriangle = faExclamationTriangle;
   readonly faPencilAlt = faPencilAlt;
+  readonly faInfoCircle = faInfoCircle;
+  readonly faCopy = faCopy;
+  readonly faCheck = faCheck;
+  readonly faChevronDown = faChevronDown;
+
+  constructor() {
+    effect(() => {
+      const done = this.isDone();
+      untracked(() => {
+        if (done && !this.completedAt()) this.completedAt.set(new Date());
+        if (!done) this.completedAt.set(null);
+      });
+    });
+
+    effect(() => {
+      const ids = this.removedIds();
+      const done = this.isDone();
+      untracked(() => {
+        if (done && ids.length > 0) this.loadSkippedReasons(ids);
+      });
+    });
+
+    this.destroyRef.onDestroy(() => {
+      if (this.copiedTimer) clearTimeout(this.copiedTimer);
+      if (this.allCopiedTimer) clearTimeout(this.allCopiedTimer);
+    });
+  }
+
+  private loadSkippedReasons(ids: string[]): void {
+    const key = ids.join(',');
+    if (key === this.reasonsKey) return;
+    this.reasonsKey = key;
+    this.processInstanceService.queryRuntimeProcessInstances({ processInstanceIds: ids }, 0, ids.length)
+      .subscribe({
+        next: instances => {
+          const running = new Map<string, string>(
+            (instances ?? []).map((instance: { id: string; definitionId: string }) => [instance.id, instance.definitionId]));
+          const missing = ids.filter(id => !running.has(id));
+          const definitionIds = [...new Set(running.values())];
+          forkJoin({
+            history: missing.length > 0
+              ? this.processInstanceService.queryProcessInstances({ processInstanceIds: missing }, 0, missing.length)
+              : of([]),
+            definitions: definitionIds.length > 0
+              ? this.processDefinitionService.getProcessDefinitionsByIds(definitionIds).pipe(catchError(() => of(null)))
+              : of([] as ProcessDefinition[])
+          }).subscribe(({ history, definitions }) => {
+            const states = new Map<string, string>((history ?? []).map((h: any) => [h.id, h.state]));
+            const byId = new Map((definitions ?? []).map(d => [d.id, d] as const));
+            this.skippedReasons.set(new Map(ids.map(id => [
+              id,
+              running.has(id) ? this.movedReason(byId.get(running.get(id)!)) : historicStateReason(states.get(id))
+            ] as const)));
+          });
+        },
+        error: () => this.skippedReasons.set(new Map(ids.map(id => [id, { key: 'migration.results.skipped.reasonUnknown' }] as const)))
+      });
+  }
+
+  private movedReason(definition: ProcessDefinition | undefined): SkippedReason {
+    if (!definition) return { key: 'migration.results.skipped.reasonMoved' };
+    const sourceKey = this.sourceKey() ?? this.targetKey();
+    if (definition.key === sourceKey) {
+      return { key: 'migration.results.skipped.reasonMovedVersion', params: { version: '' + definition.version } };
+    }
+    return {
+      key: 'migration.results.skipped.reasonMovedProcess',
+      params: { name: definition.name || definition.key, version: '' + definition.version }
+    };
+  }
+
+  reasonOf(id: string): SkippedReason | null {
+    return this.skippedReasons().get(id) ?? null;
+  }
+
+  onSkippedToggle(event: Event): void {
+    this.skippedOpen.set((event.target as HTMLDetailsElement).open);
+  }
+
+  async copyId(id: string): Promise<void> {
+    if (await this.writeClipboard(id)) {
+      this.copiedId.set(id);
+      if (this.copiedTimer) clearTimeout(this.copiedTimer);
+      this.copiedTimer = setTimeout(() => this.copiedId.set(null), COPIED_FEEDBACK_MS);
+    }
+  }
+
+  async copyAllIds(): Promise<void> {
+    if (await this.writeClipboard(this.removedIds().join('\n'))) {
+      this.allCopied.set(true);
+      if (this.allCopiedTimer) clearTimeout(this.allCopiedTimer);
+      this.allCopiedTimer = setTimeout(() => this.allCopied.set(false), COPIED_FEEDBACK_MS);
+    }
+  }
+
+  private async writeClipboard(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   showTechnicalDetails = signal(false);
 
