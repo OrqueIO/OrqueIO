@@ -678,9 +678,29 @@ describe('ProcessDefinitionsComponent', () => {
   });
 
   describe('breadcrumbs', () => {
-    it('should contain a single processes breadcrumb', () => {
-      expect(component.breadcrumbs.length).toBe(1);
+    it('should contain Processes (link to Definitions) then Definitions', () => {
+      expect(component.breadcrumbs.length).toBe(2);
       expect(component.breadcrumbs[0].translateKey).toBe('cockpit.menu.processes');
+      expect(component.breadcrumbs[0].route).toBe('/cockpit/processes/definitions');
+      expect(component.breadcrumbs[1].translateKey).toBe('cockpit.processes.tabs.definitions');
+    });
+
+    it('renders Home › Processes › Definitions, Definitions being the current page, and no tab bar', () => {
+      fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement;
+      const breadcrumb = root.querySelector('app-cockpit-header nav.breadcrumb')!;
+      expect(breadcrumb.querySelector('.home-icon')).not.toBeNull();
+      const items = Array.from(breadcrumb.querySelectorAll('li.breadcrumb-item:not(.app-menu-container)'));
+      expect(items.map(item => (item.textContent ?? '').trim())).toEqual([
+        translateService.instant('cockpit.menu.processes'),
+        translateService.instant('cockpit.processes.tabs.definitions')
+      ]);
+      expect(items[0].querySelector('a.breadcrumb-link')!.getAttribute('href')).toBe('/cockpit/processes/definitions');
+      expect(items[0].querySelector('[aria-current]')).toBeNull();
+      expect(items[1].querySelector('a')).toBeNull();
+      expect(items[1].querySelector('.breadcrumb-text')!.getAttribute('aria-current')).toBe('page');
+      expect(root.querySelector('.processes-tabs-bar')).toBeNull();
+      expect(root.querySelector('.process-tab')).toBeNull();
     });
   });
 

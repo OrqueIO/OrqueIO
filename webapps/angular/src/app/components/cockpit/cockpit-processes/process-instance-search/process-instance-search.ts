@@ -134,7 +134,8 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
   faSave = faSave;
 
   breadcrumbs: BreadcrumbItem[] = [
-    { label: 'Processes', translateKey: 'cockpit.menu.processes' }
+    { label: 'Processes', translateKey: 'cockpit.menu.processes', route: '/cockpit/processes/definitions' },
+    { label: 'Search Instances', translateKey: 'cockpit.processes.tabs.searchInstances' }
   ];
 
   private readonly GLOBAL_SEARCH_PREFS_KEY = 'globalSearchPreferences';

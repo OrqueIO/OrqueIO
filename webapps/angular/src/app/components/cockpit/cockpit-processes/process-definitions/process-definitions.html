@@ -7,29 +7,6 @@
       (refresh)="loadProcessDefinitions()"
     ></app-cockpit-header>
 
-    <div class="processes-tabs-bar">
-      <nav class="process-tabs">
-        <a class="process-tab"
-           routerLink="/cockpit/processes/definitions"
-           routerLinkActive="active"
-           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-          {{ 'cockpit.processes.tabs.definitions' | translate }}
-        </a>
-        <a class="process-tab"
-           routerLink="/cockpit/processes/search"
-           routerLinkActive="active"
-           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-          {{ 'cockpit.processes.tabs.searchInstances' | translate }}
-        </a>
-        <a class="process-tab"
-           routerLink="/cockpit/processes/migration"
-           routerLinkActive="active"
-           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-          {{ 'cockpit.processes.tabs.migration' | translate }}
-        </a>
-      </nav>
-    </div>
-
     <div class="tab-content">
       <div class="criteria-zone">
         <div class="panel-header-bar">

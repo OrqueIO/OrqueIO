@@ -2,32 +2,9 @@
   <main class="cockpit-main">
     <app-cockpit-header [breadcrumbs]="breadcrumbs"></app-cockpit-header>
 
-    <div class="processes-tabs-bar">
-      <nav class="process-tabs">
-        <a class="process-tab"
-           routerLink="/cockpit/processes/definitions"
-           routerLinkActive="active"
-           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-          {{ 'cockpit.processes.tabs.definitions' | translate }}
-        </a>
-        <a class="process-tab"
-           routerLink="/cockpit/processes/search"
-           routerLinkActive="active"
-           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-          {{ 'cockpit.processes.tabs.searchInstances' | translate }}
-        </a>
-        <a class="process-tab"
-           routerLink="/cockpit/processes/migration"
-           routerLinkActive="active"
-           [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-          {{ 'cockpit.processes.tabs.migration' | translate }}
-        </a>
-      </nav>
-    </div>
-
     <div class="tab-content">
       <div class="criteria-zone">
-        <div class="panel-header-bar">
+        <div class="panel-header-bar" data-testid="migration-title">
           <fa-icon [icon]="faExchangeAlt" class="panel-header-icon"></fa-icon>
           <span class="panel-header-title">{{ 'migration.title' | translate }}</span>
         </div>
@@ -134,61 +111,36 @@
         }
 
         @if (loadingState() === 'loaded') {
-          <!-- Header: Source and Target selectors on one line -->
-          <div class="mapping-header">
-            <div class="definition-selector">
-              <span class="selector-label">{{ 'migration.source' | translate }}:</span>
-              <select
-                id="sourceKey"
-                class="custom-select selector-key"
-                [ngModel]="sourceKey()"
-                (ngModelChange)="onSourceKeyChange($event)"
-                [attr.aria-label]="'migration.sourceProcessKey' | translate">
-                <option value="">{{ 'migration.selectKey' | translate }}</option>
-                @for (key of availableKeys(); track key) {
-                  <option [value]="key">{{ key }}</option>
-                }
-              </select>
-              <select
-                id="sourceVersion"
-                class="custom-select selector-version"
-                [disabled]="!sourceKey()"
-                (change)="onSourceVersionChange(+$any($event.target).value)"
-                [attr.aria-label]="'migration.sourceVersion' | translate">
-                <option value="">{{ 'migration.selectVersion' | translate }}</option>
-                @for (def of sourceVersions(); track def.id) {
-                  <option [value]="def.version" [selected]="sourceVersion() === def.version">v{{ def.version }}</option>
-                }
-              </select>
+          <!-- White cards on the gray page background, as at step 3 (Select Instances) -->
+          <div class="mapping-step-panel" data-testid="migration-mapping-panel">
+          <!-- Source and Target selectors -->
+          <div class="mapping-card" data-testid="migration-mapping-card">
+            <div class="mapping-source">
+              <app-migration-definition-picker
+                side="source"
+                [processes]="processOptions()"
+                [selectedKey]="sourceKey()"
+                [versions]="sourceVersions()"
+                [selectedVersion]="sourceVersion()"
+                (keyChange)="onSourceKeyChange($event)"
+                (versionChange)="onSourceVersionChange($event)">
+              </app-migration-definition-picker>
+
+              <span class="mapping-card-arrow" aria-hidden="true">
+                <fa-icon [icon]="faArrowRight"></fa-icon>
+              </span>
             </div>
 
-            <div class="selector-divider"></div>
-
-            <div class="definition-selector">
-              <span class="selector-label">{{ 'migration.target' | translate }}:</span>
-              <select
-                id="targetKey"
-                class="custom-select selector-key"
-                [ngModel]="targetKey()"
-                (ngModelChange)="onTargetKeyChange($event)"
-                [attr.aria-label]="'migration.targetProcessKey' | translate">
-                <option value="">{{ 'migration.selectKey' | translate }}</option>
-                @for (key of availableKeys(); track key) {
-                  <option [value]="key">{{ key }}</option>
-                }
-              </select>
-              <select
-                id="targetVersion"
-                class="custom-select selector-version"
-                [disabled]="!targetKey()"
-                (change)="onTargetVersionChange(+$any($event.target).value)"
-                [attr.aria-label]="'migration.targetVersion' | translate">
-                <option value="">{{ 'migration.selectVersion' | translate }}</option>
-                @for (def of targetVersions(); track def.id) {
-                  <option [value]="def.version" [selected]="targetVersion() === def.version">v{{ def.version }}</option>
-                }
-              </select>
-            </div>
+            <app-migration-definition-picker
+              side="target"
+              [processes]="processOptions()"
+              [selectedKey]="targetKey()"
+              [versions]="targetVersions()"
+              [selectedVersion]="targetVersion()"
+              [sourceKey]="sourceKey()"
+              (keyChange)="onTargetKeyChange($event)"
+              (versionChange)="onTargetVersionChange($event)">
+            </app-migration-definition-picker>
           </div>
 
           <div class="diagrams-container">
@@ -219,7 +171,11 @@
                   (updateEventTriggerChange)="onUpdateEventTriggerChange($event)">
                 </app-bpmn-viewer>
               } @else {
-                <div class="diagram-empty">{{ 'migration.selectSourceDiagram' | translate }}</div>
+                <div class="diagram-empty diagram-empty-state" data-testid="diagram-empty-source">
+                  <span class="diagram-empty-icon" aria-hidden="true"><fa-icon [icon]="faProjectDiagram"></fa-icon></span>
+                  <p class="diagram-empty-title">{{ 'migration.emptyDiagram.sourceTitle' | translate }}</p>
+                  <p class="diagram-empty-text">{{ 'migration.emptyDiagram.sourceText' | translate }}</p>
+                </div>
               }
             </div>
 
@@ -247,7 +203,11 @@
                   (navigationChange)="onTargetNavigationChange($event)">
                 </app-bpmn-viewer>
               } @else {
-                <div class="diagram-empty">{{ 'migration.selectTargetDiagram' | translate }}</div>
+                <div class="diagram-empty diagram-empty-state" data-testid="diagram-empty-target">
+                  <span class="diagram-empty-icon" aria-hidden="true"><fa-icon [icon]="faProjectDiagram"></fa-icon></span>
+                  <p class="diagram-empty-title">{{ 'migration.emptyDiagram.targetTitle' | translate }}</p>
+                  <p class="diagram-empty-text">{{ 'migration.emptyDiagram.targetText' | translate }}</p>
+                </div>
               }
             </div>
 
@@ -275,6 +235,7 @@
                 (arrowHover)="onArrowHover($event)">
               </app-migration-arrows>
             }
+          </div>
           </div>
 
           <!-- Undo toast -->

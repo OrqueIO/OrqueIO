@@ -193,7 +193,7 @@ describe('ProcessMigrationWizardComponent - MIGRATE_INSTANCE check at step 1', (
     expect(fixture.nativeElement.querySelector('.diagram-panel-source')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.diagram-panel-target')).not.toBeNull();
     for (const id of ['sourceKey', 'targetKey']) {
-      expect((fixture.nativeElement.querySelector(`#${id}`) as HTMLSelectElement).disabled).toBe(false);
+      expect((fixture.nativeElement.querySelector(`#${id}`) as HTMLButtonElement).disabled).toBe(false);
     }
   });
 
