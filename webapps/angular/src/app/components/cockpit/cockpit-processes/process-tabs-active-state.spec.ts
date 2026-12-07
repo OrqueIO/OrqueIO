@@ -1,86 +1,135 @@
 /**
- * Regression tests for the process tabs active-state.
+ * Regression tests for the active state of the Processes screens navigation.
  *
- * Both ProcessDefinitionsComponent and ProcessInstanceSearchComponent render
- * the same tabs bar. The original bug: {exact: true} maps to
- * {paths: 'exact', queryParams: 'exact', ...}, so the Search tab lost its
- * active class as soon as syncCriteriaToUrl() added ?criteria=... to the URL.
+ * The Definitions / Search Instances / Migration tab bar was replaced by a breadcrumb: the
+ * "Processes" dropdown of the navbar is now the only place that shows which of the three
+ * screens is open. These tests check the real navbar with the real cockpit menu.
  *
- * Fix: use IsActiveMatchOptions with queryParams: 'ignored' so search criteria
- * never affect which tab is highlighted.
+ * Original bug (tab bar): {exact: true} maps to {paths: 'exact', queryParams: 'exact', ...}, so
+ * the Search entry lost its active state as soon as syncCriteriaToUrl() added ?criteria=... to
+ * the URL. The same must hold for the dropdown entries.
  */
+import 'zone.js';
+import 'zone.js/testing';
 import { Component, ChangeDetectionStrategy } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { RouterLink, RouterLinkActive, provideRouter } from '@angular/router';
+import { DomSanitizer } from '@angular/platform-browser';
+import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { beforeAll } from 'vitest';
+import { BehaviorSubject } from 'rxjs';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { NavbarComponent, NavMenuItem } from '../../../shared/navbar/navbar';
+import { COCKPIT_MENU_ITEMS, COCKPIT_MORE_MENU_ITEMS } from '../../../shared/cockpit-menu';
+import { NavMenuService } from '../../../services/nav-menu.service';
+import { NavActionsService } from '../../../services/nav-actions.service';
+import { AuthService } from '../../../services/auth';
+import { TranslateService } from '../../../i18n/translate.service';
 import { initTestEnvironment } from '../../../testing/test-utils';
 
 @Component({
-  selector: 'app-test-process-tabs',
+  selector: 'app-test-processes-page',
   standalone: true,
-  imports: [RouterLink, RouterLinkActive],
-  template: `
-    <a class="process-tab"
-       routerLink="/processes/definitions"
-       routerLinkActive="active"
-       [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-      Definitions
-    </a>
-    <a class="process-tab"
-       routerLink="/processes/search"
-       routerLinkActive="active"
-       [routerLinkActiveOptions]="{paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'}">
-      Search Instances
-    </a>
-  `,
+  imports: [NavbarComponent],
+  template: `<app-navbar></app-navbar>`,
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-class TestProcessTabsComponent {}
+class TestProcessesPageComponent {}
 
-function definitionsTab(root: Element | null): HTMLElement {
-  return root!.querySelectorAll('a.process-tab')[0] as HTMLElement;
-}
-function searchTab(root: Element | null): HTMLElement {
-  return root!.querySelectorAll('a.process-tab')[1] as HTMLElement;
-}
+const ENTRIES = {
+  definitions: 'cockpit.processes.tabs.definitions',
+  search: 'cockpit.processes.tabs.searchInstances',
+  migration: 'cockpit.processes.tabs.migration'
+};
 
-describe('Process tabs active state', () => {
+describe('Processes navigation active state (navbar "Processes" dropdown)', () => {
   beforeAll(() => { initTestEnvironment(); });
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       providers: [
         provideRouter([
-          { path: 'processes/definitions', component: TestProcessTabsComponent },
-          { path: 'processes/search',      component: TestProcessTabsComponent },
-        ])
+          { path: 'cockpit/processes/definitions', component: TestProcessesPageComponent },
+          { path: 'cockpit/processes/search', component: TestProcessesPageComponent },
+          { path: 'cockpit/processes/migration', component: TestProcessesPageComponent }
+        ]),
+        { provide: TranslateService, useValue: { currentLang$: new BehaviorSubject('en'), instant: (key: string) => key, setLanguage: () => {} } },
+        { provide: AuthService, useValue: { authentication$: new BehaviorSubject<any>(null) } },
+        {
+          provide: NavMenuService,
+          useValue: {
+            menuItems$: new BehaviorSubject<NavMenuItem[]>(COCKPIT_MENU_ITEMS),
+            moreMenuItems$: new BehaviorSubject<NavMenuItem[]>(COCKPIT_MORE_MENU_ITEMS)
+          }
+        },
+        { provide: NavActionsService, useValue: { actions$: new BehaviorSubject<any[]>([]) } },
+        { provide: DomSanitizer, useValue: { bypassSecurityTrustHtml: (s: string) => s } }
       ]
     }).compileComponents();
   });
 
-  it('direct URL /processes/search: Search Instances tab is active, Definitions is not', async () => {
-    const harness = await RouterTestingHarness.create('/processes/search');
-    expect(searchTab(harness.routeNativeElement).classList).toContain('active');
-    expect(definitionsTab(harness.routeNativeElement).classList).not.toContain('active');
+  /** Opens the Processes dropdown and returns its entries by label key. */
+  async function openDropdown(harness: RouterTestingHarness): Promise<Record<string, HTMLElement>> {
+    const root = harness.routeNativeElement!;
+    (root.querySelector('.sub-dropdown .sub-chevron-btn') as HTMLButtonElement).click();
+    harness.detectChanges();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    const entries: Record<string, HTMLElement> = {};
+    for (const link of Array.from(root.querySelectorAll('.sub-dropdown .more-menu-item')) as HTMLElement[]) {
+      entries[(link.textContent ?? '').trim()] = link;
+    }
+    return entries;
+  }
+
+  function activeEntries(entries: Record<string, HTMLElement>): string[] {
+    return Object.keys(entries).filter(label => entries[label].classList.contains('active'));
+  }
+
+  function processesGroupActive(harness: RouterTestingHarness): boolean {
+    return harness.routeNativeElement!.querySelector('.sub-dropdown')!.classList.contains('active-group');
+  }
+
+  it('lists Definitions, Search Instances and Migration', async () => {
+    const harness = await RouterTestingHarness.create('/cockpit/processes/definitions');
+    expect(Object.keys(await openDropdown(harness))).toEqual([ENTRIES.definitions, ENTRIES.search, ENTRIES.migration]);
   });
 
-  it('clicking Search Instances tab from Definitions page: Search tab becomes active', async () => {
-    const harness = await RouterTestingHarness.create('/processes/definitions');
-    expect(definitionsTab(harness.routeNativeElement).classList).toContain('active');
-
-    await harness.navigateByUrl('/processes/search');
-    expect(searchTab(harness.routeNativeElement).classList).toContain('active');
-    expect(definitionsTab(harness.routeNativeElement).classList).not.toContain('active');
+  it('direct URL /cockpit/processes/definitions: Definitions is the only active entry', async () => {
+    const harness = await RouterTestingHarness.create('/cockpit/processes/definitions');
+    expect(activeEntries(await openDropdown(harness))).toEqual([ENTRIES.definitions]);
+    expect(processesGroupActive(harness)).toBe(true);
   });
 
-  it('nav-dropdown to /processes/search with query params: Search tab stays active (regression)', async () => {
-    // Regression: {exact: true} ⟹ queryParams:'exact' broke the active state
-    // whenever syncCriteriaToUrl() appended ?criteria=... to the URL.
+  it('direct URL /cockpit/processes/search: Search Instances is the only active entry', async () => {
+    const harness = await RouterTestingHarness.create('/cockpit/processes/search');
+    expect(activeEntries(await openDropdown(harness))).toEqual([ENTRIES.search]);
+    expect(processesGroupActive(harness)).toBe(true);
+  });
+
+  it('direct URL /cockpit/processes/migration: Migration is the only active entry', async () => {
+    const harness = await RouterTestingHarness.create('/cockpit/processes/migration');
+    expect(activeEntries(await openDropdown(harness))).toEqual([ENTRIES.migration]);
+    expect(processesGroupActive(harness)).toBe(true);
+  });
+
+  it('navigating from Definitions to Search Instances moves the active entry', async () => {
+    const harness = await RouterTestingHarness.create('/cockpit/processes/definitions');
+    await harness.navigateByUrl('/cockpit/processes/search');
+    expect(activeEntries(await openDropdown(harness))).toEqual([ENTRIES.search]);
+  });
+
+  it('/cockpit/processes/search with ?criteria=...: Search Instances stays active (regression)', async () => {
     const harness = await RouterTestingHarness.create(
-      '/processes/search?criteria=%5B%7B%22field%22%3A%22businessKey%22%7D%5D'
+      '/cockpit/processes/search?criteria=%5B%7B%22field%22%3A%22businessKey%22%7D%5D'
     );
-    expect(searchTab(harness.routeNativeElement).classList).toContain('active');
-    expect(definitionsTab(harness.routeNativeElement).classList).not.toContain('active');
+    expect(activeEntries(await openDropdown(harness))).toEqual([ENTRIES.search]);
+    expect(processesGroupActive(harness)).toBe(true);
+  });
+
+  it('/cockpit/processes/migration opened from an entry point (?source=...&target=...): Migration stays active', async () => {
+    const harness = await RouterTestingHarness.create(
+      '/cockpit/processes/migration?source=order:1:a&target=order:3:b&from=process'
+    );
+    expect(activeEntries(await openDropdown(harness))).toEqual([ENTRIES.migration]);
   });
 });

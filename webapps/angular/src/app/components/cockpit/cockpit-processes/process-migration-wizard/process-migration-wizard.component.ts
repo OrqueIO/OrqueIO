@@ -7,14 +7,14 @@ import { RouterModule, ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
-import { faExchangeAlt, faExclamationTriangle } from '@fortawesome/free-solid-svg-icons';
+import { faArrowRight, faExchangeAlt, faExclamationTriangle, faProjectDiagram } from '@fortawesome/free-solid-svg-icons';
 import { forkJoin, switchMap, of, Subject, debounceTime, catchError, filter, tap } from 'rxjs';
 
 import { CockpitHeaderComponent, BreadcrumbItem } from '../../../../shared/cockpit-header/cockpit-header';
 import { COCKPIT_MENU_ITEMS, COCKPIT_MORE_MENU_ITEMS } from '../../../../shared/cockpit-menu';
 import { NavMenuService } from '../../../../services/nav-menu.service';
 import { CockpitService, ActivityStatistics, MultiValueFilter } from '../../../../services/cockpit.service';
-import { ProcessDefinitionService, ProcessDefinition } from '../../../../services/process-definition.service';
+import { ProcessDefinitionService, ProcessDefinition, ProcessDefinitionStatistics } from '../../../../services/process-definition.service';
 import { MigrationService } from '../../../../services/migration.service';
 import { ProcessInstanceService } from '../../../../services/process-instance.service';
 import { PermissionService } from '../../../../services/permission.service';
@@ -34,6 +34,8 @@ import { MigrationVariableModalComponent } from './migration-variable-modal.comp
 import { MigrationConfirmStepComponent, MigrationExecutionResult as ConfirmResult, MigrationExecutionPayload, ConfirmStepState, SelectionChange, QueryCount, queryKey } from './migration-confirm-step.component';
 import { QueryCounts } from './migration-results-step.component';
 import { MigrationResultsStepComponent } from './migration-results-step.component';
+import { MigrationDefinitionPickerComponent } from './migration-definition-picker.component';
+import { buildProcessOptions } from './migration-definition-picker.utils';
 import { MigrationExecutionResult } from './migration-execution-result.model';
 import { getEventTriggerState } from '../../../../shared/event-trigger-rules';
 import { classifyMigrationError } from './migration-error-classifier.utils';
@@ -94,7 +96,8 @@ const LEGACY_LINK_SNAPSHOT_PREFIX = 'migration-wizard-link:';
     MigrationInstancesStepComponent,
     MigrationVariableModalComponent,
     MigrationConfirmStepComponent,
-    MigrationResultsStepComponent
+    MigrationResultsStepComponent,
+    MigrationDefinitionPickerComponent
   ],
   templateUrl: './process-migration-wizard.component.html',
   styleUrl: './process-migration-wizard.component.css',
@@ -121,10 +124,13 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   validationService = inject(MigrationValidationService);
 
   faExchangeAlt = faExchangeAlt;
+  faArrowRight = faArrowRight;
+  faProjectDiagram = faProjectDiagram;
   faExclamationTriangle = faExclamationTriangle;
 
   breadcrumbs: BreadcrumbItem[] = [
-    { label: 'Processes', translateKey: 'cockpit.menu.processes' }
+    { label: 'Processes', translateKey: 'cockpit.menu.processes', route: '/cockpit/processes/definitions' },
+    { label: 'Migration', translateKey: 'cockpit.processes.tabs.migration' }
   ];
 
   wizardSteps: WizardStep[] = [
@@ -178,6 +184,11 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
   });
 
   private allDefinitions = signal<ProcessDefinition[]>([]);
+
+  /** Statistics loaded with the definitions: versions and running instances per process, no extra request. */
+  private definitionStatistics = signal<ProcessDefinitionStatistics[]>([]);
+
+  readonly processOptions = computed(() => buildProcessOptions(this.definitionStatistics()));
 
   readonly migratePermission = signal<MigratePermissionState | null>(null);
 
@@ -840,6 +851,7 @@ export class ProcessMigrationWizardComponent implements OnInit, OnDestroy {
         next: (stats) => {
           const defs = stats.map(s => s.definition);
           this.allDefinitions.set(defs);
+          this.definitionStatistics.set(stats);
           this.loadingState.set('loaded');
 
           this.applyUrlPreFill();

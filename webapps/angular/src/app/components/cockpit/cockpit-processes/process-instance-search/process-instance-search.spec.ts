@@ -301,6 +301,29 @@ describe('ProcessInstanceSearchComponent — loadSearchResults', () => {
       expect((callPills as MultiValueFilter[]).some(p => p.field === 'instanceId')).toBe(true);
     });
   });
+
+  describe('breadcrumb', () => {
+    it('renders Home › Processes › Search Instances, Processes linking to the Definitions screen', () => {
+      const translate = TestBed.inject(TranslateService);
+      const root: HTMLElement = fixture.nativeElement;
+      const breadcrumb = root.querySelector('app-cockpit-header nav.breadcrumb')!;
+      expect(breadcrumb.querySelector('.home-icon')).not.toBeNull();
+      const items = Array.from(breadcrumb.querySelectorAll('li.breadcrumb-item:not(.app-menu-container)'));
+      expect(items.map(item => (item.textContent ?? '').trim())).toEqual([
+        translate.instant('cockpit.menu.processes'),
+        translate.instant('cockpit.processes.tabs.searchInstances')
+      ]);
+      expect(items[0].querySelector('a.breadcrumb-link')!.getAttribute('href')).toBe('/cockpit/processes/definitions');
+      expect(items[1].querySelector('a')).toBeNull();
+      expect(items[1].querySelector('.breadcrumb-text')!.getAttribute('aria-current')).toBe('page');
+    });
+
+    it('has no Definitions / Search Instances / Migration tab bar any more', () => {
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.querySelector('.processes-tabs-bar')).toBeNull();
+      expect(root.querySelector('.process-tab')).toBeNull();
+    });
+  });
 });
 
 describe('ProcessInstanceSearchComponent — URL restoration (loadFromUrl)', () => {

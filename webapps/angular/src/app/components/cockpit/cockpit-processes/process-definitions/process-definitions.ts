@@ -63,7 +63,8 @@ export class ProcessDefinitionsComponent implements OnInit, OnDestroy {
   faSortDown = faSortDown;
 
   breadcrumbs: BreadcrumbItem[] = [
-    { label: 'Processes', translateKey: 'cockpit.menu.processes' }
+    { label: 'Processes', translateKey: 'cockpit.menu.processes', route: '/cockpit/processes/definitions' },
+    { label: 'Definitions', translateKey: 'cockpit.processes.tabs.definitions' }
   ];
 
   processDefinitions: ProcessDefinitionStatistics[] = [];

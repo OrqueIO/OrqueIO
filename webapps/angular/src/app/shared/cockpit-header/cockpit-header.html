@@ -40,7 +40,7 @@
             <a *ngIf="item.route && !last" [routerLink]="item.route" class="breadcrumb-link">
               {{ item.translateKey ? (item.translateKey | translate) : item.label }}
             </a>
-            <span *ngIf="!item.route || last" class="breadcrumb-text">
+            <span *ngIf="!item.route || last" class="breadcrumb-text" [attr.aria-current]="last ? 'page' : null">
               {{ item.translateKey ? (item.translateKey | translate) : item.label }}
             </span>
           </li>

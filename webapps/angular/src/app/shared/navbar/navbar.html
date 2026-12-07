@@ -44,7 +44,7 @@
               *ngFor="let sub of item.subItems"
               [routerLink]="sub.route"
               routerLinkActive="active"
-              [routerLinkActiveOptions]="{ exact: sub.exact ?? false }"
+              [routerLinkActiveOptions]="subItemActiveOptions(sub)"
               class="more-menu-item"
               (click)="closeSubMenu()"
             >

@@ -1,6 +1,6 @@
 import { Component, Input, Output, EventEmitter, OnInit, DestroyRef, inject, HostListener, ViewChild, ViewChildren, QueryList, ElementRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink, RouterLinkActive } from '@angular/router';
+import { IsActiveMatchOptions, RouterLink, RouterLinkActive } from '@angular/router';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
@@ -24,6 +24,11 @@ export interface LanguageOption {
   label: string;
   shortLabel: string;
 }
+
+const SUB_ITEM_EXACT_PATH: IsActiveMatchOptions = {
+  paths: 'exact', queryParams: 'ignored', fragment: 'ignored', matrixParams: 'ignored'
+};
+const SUB_ITEM_PREFIX = { exact: false };
 
 @Component({
   selector: 'app-navbar',
@@ -174,6 +179,10 @@ export class NavbarComponent implements OnInit {
 
   closeMoreMenu(): void {
     this.moreMenuOpen = false;
+  }
+
+  subItemActiveOptions(sub: NavMenuItem): IsActiveMatchOptions | { exact: boolean } {
+    return sub.exact ? SUB_ITEM_EXACT_PATH : SUB_ITEM_PREFIX;
   }
 
   toggleSubMenu(item: NavMenuItem, event: Event): void {
