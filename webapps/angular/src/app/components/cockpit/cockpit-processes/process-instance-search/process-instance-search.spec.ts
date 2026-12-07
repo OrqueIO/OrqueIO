@@ -303,7 +303,7 @@ describe('ProcessInstanceSearchComponent — loadSearchResults', () => {
   });
 });
 
-describe('ProcessInstanceSearchComponent — URL restoration (loadFromUrl)', () => {
+describe('ProcessInstanceSearchComponent — URL restoration (initializeFromContext)', () => {
   let fixture: ComponentFixture<ProcessInstanceSearchComponent>;
   let component: ProcessInstanceSearchComponent;
   let cockpitService: CockpitService;
@@ -355,7 +355,7 @@ describe('ProcessInstanceSearchComponent — URL restoration (loadFromUrl)', () 
     const translateService = TestBed.inject(TranslateService);
     (translateService as any).translations = { en: TEST_TRANSLATIONS };
 
-    fixture.detectChanges(); // triggers ngOnInit → loadFromUrl → executeSearch
+    fixture.detectChanges(); // triggers ngOnInit → initializeFromContext → search
   }
 
   afterEach(() => {
@@ -1393,11 +1393,14 @@ describe('ProcessInstanceSearchComponent — pill management', () => {
     expect(component.activeEditorType).toBeNull();
     expect(component.pendingValues.length).toBe(0);
 
+    // One native query: the three values in an OR group (amount = 100 OR 200 OR 300)
     const ps = realSvc.buildPayloadVariants(component.activePills);
-    expect(ps.length).toBe(3);
-    expect(ps[0].variables[0]).toEqual({ name: 'amount', operator: 'eq', value: 100 });
-    expect(ps[1].variables[0]).toEqual({ name: 'amount', operator: 'eq', value: 200 });
-    expect(ps[2].variables[0]).toEqual({ name: 'amount', operator: 'eq', value: 300 });
+    expect(ps.length).toBe(1);
+    expect(ps[0].orQueries).toEqual([{ variables: [
+      { name: 'amount', operator: 'eq', value: 100 },
+      { name: 'amount', operator: 'eq', value: 200 },
+      { name: 'amount', operator: 'eq', value: 300 }
+    ] }]);
   });
 
   describe('state multi-select', () => {

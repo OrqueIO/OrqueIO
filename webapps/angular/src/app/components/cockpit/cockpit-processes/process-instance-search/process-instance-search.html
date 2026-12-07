@@ -29,6 +29,12 @@
     </div>
 
     <div class="tab-content">
+      @if (linkCriteriaIgnored) {
+        <div class="link-criteria-ignored" role="status" data-testid="search-link-criteria-ignored">
+          <fa-icon [icon]="faExclamationTriangle"></fa-icon>
+          <span>{{ 'cockpit.processes.search.linkCriteriaIgnored' | translate }}</span>
+        </div>
+      }
       <div class="criteria-zone">
         <div class="panel-header-bar">
           <fa-icon [icon]="faFilter" class="panel-header-icon"></fa-icon>

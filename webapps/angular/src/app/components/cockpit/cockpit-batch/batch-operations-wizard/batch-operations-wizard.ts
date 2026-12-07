@@ -6,7 +6,7 @@ import {
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { forkJoin, Subject, switchMap, catchError, EMPTY, Observable, of, map } from 'rxjs';
+import { forkJoin, Subject, switchMap, catchError, EMPTY, Observable, of, map, from, concatMap } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import {
@@ -37,6 +37,7 @@ import { BatchWizardStepperComponent, WizardStep } from '../batch-wizard-stepper
 import { BatchOperationListComponent, BatchOperationDef } from '../batch-operation-list/batch-operation-list';
 import { environment } from '../../../../../environments/environment';
 import { VariableDefinitionsModalComponent, VariableDef } from './variable-definitions-modal/variable-definitions-modal';
+import { HistoricQueryPlan, historicQueryPlan, withoutSorting } from '../../../../services/historic-query-bodies';
 
 function formatDateTimeVariableForApi(value: string): string {
   if (!value) return value;
@@ -245,6 +246,56 @@ export interface WizardPersistedState {
   fromSearch?: boolean;
 }
 
+const PROCESS_INSTANCE_OPERATIONS = new Set<string>([
+  'suspend', 'activate', 'delete-running', 'delete-finished', 'set-retries-jobs', 'set-retries-external',
+  'set-variables', 'correlate', 'removal-time-process'
+]);
+
+/**
+ * The criteria of the instance list of an operation: the state it applies to, then the user's
+ * criteria it can use (the filter panel does not offer finished dates to operations on running
+ * instances, nor "With jobs retrying" to Delete finished and Set external task retries). The list
+ * request, the execution queries and the recount are all built from these criteria.
+ */
+export function batchListCriteria(operationId: string | null, criteria: MultiValueFilter[]): MultiValueFilter[] {
+  const locked = BatchOperationsWizardComponent.lockedStateOf(operationId);
+  const usable = criteria.filter(f => {
+    if ((f.field === 'finishedAfter' || f.field === 'finishedBefore') && locked !== null && locked !== 'finished') return false;
+    if (f.field === 'withJobsRetrying' && (operationId === 'delete-finished' || operationId === 'set-retries-external')) return false;
+    return true;
+  });
+  const statePill = displayStatePill(operationId, usable);
+  return statePill ? [statePill, ...usable] : usable;
+}
+
+/** The state criterion an operation adds to the user's criteria (the instances it can act on). */
+export function displayStatePill(operationId: string | null, filterCriteria: MultiValueFilter[]): MultiValueFilter | null {
+  if (operationId === 'activate') return { field: 'state', values: ['suspended'] };
+  if (operationId === 'delete-finished') {
+    const hasCompleted = filterCriteria.some(f => f.field === 'stateCompleted');
+    const hasTerminated = filterCriteria.some(f => f.field === 'stateTerminated');
+    const stateValue = (hasCompleted && !hasTerminated) ? 'completed'
+      : (hasTerminated && !hasCompleted) ? 'terminated'
+      : 'finished';
+    return { field: 'state', values: [stateValue] };
+  }
+  if (operationId === 'delete-running' || operationId === 'set-retries-jobs'
+      || operationId === 'set-retries-external' || operationId === 'set-variables'
+      || operationId === 'correlate') {
+    const hasActive = filterCriteria.some(f => f.field === 'stateActive');
+    const hasSuspended = filterCriteria.some(f => f.field === 'stateSuspended');
+    const stateValue = (hasActive && !hasSuspended) ? 'active'
+      : (hasSuspended && !hasActive) ? 'suspended'
+      : 'unfinished';
+    return { field: 'state', values: [stateValue] };
+  }
+  if (operationId === 'removal-time-process') {
+    const statePill = filterCriteria.find(f => f.field === 'state');
+    return statePill && statePill.values.length > 0 ? statePill : null;
+  }
+  return { field: 'state', values: ['active'] };
+}
+
 @Component({
   selector: 'app-batch-operations-wizard',
   standalone: true,
@@ -402,7 +453,24 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
 
   availableActivities: BpmnElement[] = [];
   resolvingQuery = false;
-  resolvedBatchQuery: Record<string, unknown> | null = null;
+
+  /**
+   * Query mode: the historic queries the execution sends, built on Continue from the criteria of the
+   * list. They keep every criterion (state included) and the engine evaluates them when it runs:
+   * one native query, or one per business key when the criterion has several.
+   */
+  resolvedBatchQueries: Record<string, unknown>[] | null = null;
+  /** Query mode: the number of instances the user confirmed (the list's, then an accepted recount). */
+  confirmedCount = 0;
+  /** Several business keys select the same instances, or the selection could not be checked. */
+  selectionIssue: 'overlap' | 'failed' | null = null;
+  /** Result of the recount done just before a Query mode execution. */
+  queryCheck: { kind: 'mismatch'; expected: number; actual: number } | { kind: 'empty' } | { kind: 'overlap' } | { kind: 'failed' } | null = null;
+  checkingQueryCount = false;
+  /** Batches created by the execution (several with one request per business key). */
+  batchIds: string[] = [];
+  /** The execution stopped on an error after creating some batches (listed in batchIds). */
+  batchPartialFailure = false;
 
   executing = false;
   batchId: string | null = null;
@@ -415,43 +483,20 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
 
     this.instanceLoad$.pipe(
       switchMap(() => {
-        const injectedStatePill = this.buildDisplayStatePill(this.selectedOperationId, this.filterCriteria);
-        const criteria: MultiValueFilter[] = injectedStatePill
-          ? [injectedStatePill, ...this.filterCriteria]
-          : [...this.filterCriteria];
-
-        const hasAsync = this.filterCriteria.some(f => f.field === 'activityId' || f.field === 'incidentId');
-        const effectiveCriteria$: Observable<MultiValueFilter[]> = hasAsync
-          ? this.resolveAsyncFields$(this.filterCriteria).pipe(
-              map(resolvedIds => {
-                if (resolvedIds === null) return criteria;
-                const withoutAsync = criteria.filter(f => f.field !== 'activityId' && f.field !== 'incidentId');
-                if (resolvedIds.length === 0) {
-                  return [...withoutAsync, { field: 'instanceId' as GlobalSearchField, values: ['__no_match__'] }];
-                }
-                return [...withoutAsync, { field: 'instanceId' as GlobalSearchField, values: resolvedIds }];
-              }),
-              catchError(() => of(criteria))
-            )
-          : of(criteria);
-
-        return effectiveCriteria$.pipe(
-          switchMap(effectiveCriteria => {
-            const firstResult = (this.instancesPage - 1) * this.instancesPageSize;
-            return forkJoin({
-              results: this.cockpitService.searchProcessInstancesGlobal(
-                effectiveCriteria, this.vnIgnoreCase, this.vvIgnoreCase, firstResult, this.instancesPageSize),
-              count: this.cockpitService.searchProcessInstancesGlobalCount(
-                effectiveCriteria, this.vnIgnoreCase, this.vvIgnoreCase)
-            }).pipe(
-              catchError(() => {
-                this.instances = [];
-                this.instancesTotal = 0;
-                this.instancesLoading = false;
-                this.cdr.markForCheck();
-                return EMPTY;
-              })
-            );
+        const criteria = batchListCriteria(this.selectedOperationId, this.filterCriteria);
+        const firstResult = (this.instancesPage - 1) * this.instancesPageSize;
+        return forkJoin({
+          results: this.cockpitService.searchProcessInstancesGlobal(
+            criteria, this.vnIgnoreCase, this.vvIgnoreCase, firstResult, this.instancesPageSize),
+          count: this.cockpitService.searchProcessInstancesGlobalCount(
+            criteria, this.vnIgnoreCase, this.vvIgnoreCase)
+        }).pipe(
+          catchError(() => {
+            this.instances = [];
+            this.instancesTotal = 0;
+            this.instancesLoading = false;
+            this.cdr.markForCheck();
+            return EMPTY;
           })
         );
       }),
@@ -603,7 +648,10 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
     this.moveInstancesProcessesLoading = false;
     this.moveInstancesSearchText = '';
     this.availableActivities = [];
-    this.resolvedBatchQuery = null;
+    this.resolvedBatchQueries = null;
+    this.confirmedCount = 0;
+    this.selectionIssue = null;
+    this.queryCheck = null;
     this.correlateMessageName = '';
     this.correlateVariableDefs = [];
     this.showCorrelateVarsModal = false;
@@ -637,7 +685,9 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
     this.hasActiveCriteria = event.criteria.length > 0;
     this.instancesPage = 1;
     this.selectedIds = new Set();
-    this.resolvedBatchQuery = null;
+    this.resolvedBatchQueries = null;
+    this.selectionIssue = null;
+    this.queryCheck = null;
     this.loadInstances();
     this.loadActivitiesFromFilter();
     this.saveToSessionStorage();
@@ -971,42 +1021,88 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
   continue(): void {
     if (!this.canContinue) return;
 
-    const needsAsyncResolution = this.mode === 'query' &&
-      this.filterCriteria.some(f => f.field === 'activityId' || f.field === 'incidentId');
-
-    if (needsAsyncResolution) {
+    if (this.mode === 'query' && this.isProcessInstanceOperation) {
+      const plan = this.historicQueryPlanForBatch();
+      this.selectionIssue = null;
+      if (plan.bodies.length === 1) {
+        this.resolvedBatchQueries = plan.bodies;
+        this.confirmedCount = this.instancesTotal;
+        this.goToConfirmStep();
+        return;
+      }
+      // Several business keys: one query each, only when no instance matches two of them
       this.resolvingQuery = true;
       this.cdr.markForCheck();
-      this.buildQueryBodyAsync$().pipe(
-        takeUntilDestroyed(this.destroyRef)
-      ).subscribe({
-        next: (query) => {
-          this.resolvedBatchQuery = query;
-          this.resolvingQuery = false;
-          this.currentStep = 2;
-          this.showTechnicalDetails = false;
-          window.scrollTo(0, 0);
-          this.cdr.markForCheck();
-          this.saveToSessionStorage();
-        },
-        error: () => {
-          this.resolvedBatchQuery = null;
-          this.resolvingQuery = false;
-          this.currentStep = 2;
-          this.showTechnicalDetails = false;
-          window.scrollTo(0, 0);
-          this.cdr.markForCheck();
-          this.saveToSessionStorage();
-        }
-      });
+      this.cockpitService.countSelection(batchListCriteria(this.selectedOperationId, this.filterCriteria), this.vnIgnoreCase, this.vvIgnoreCase)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          next: ({ overlapping }) => {
+            this.resolvingQuery = false;
+            if (overlapping) {
+              this.selectionIssue = 'overlap';
+              this.cdr.markForCheck();
+              return;
+            }
+            this.resolvedBatchQueries = plan.bodies;
+            this.confirmedCount = this.instancesTotal;
+            this.goToConfirmStep();
+          },
+          error: () => {
+            this.resolvingQuery = false;
+            this.selectionIssue = 'failed';
+            this.cdr.markForCheck();
+          }
+        });
       return;
     }
 
+    this.goToConfirmStep();
+  }
+
+  private goToConfirmStep(): void {
     this.currentStep = 2;
     this.showTechnicalDetails = false;
+    this.queryCheck = null;
     window.scrollTo(0, 0);
     this.cdr.markForCheck();
     this.saveToSessionStorage();
+  }
+
+  /** Operations on process instances, whose Query mode uses the historic process instance query. */
+  get isProcessInstanceOperation(): boolean {
+    return this.selectedOperationId !== null && PROCESS_INSTANCE_OPERATIONS.has(this.selectedOperationId);
+  }
+
+  /**
+   * Historic queries of the list for these criteria, built by the same function as the list request
+   * (without sorting, as the execution and count requests take them).
+   */
+  historicQueryPlanForBatch(criteria: MultiValueFilter[] = this.filterCriteria): HistoricQueryPlan {
+    const plan = historicQueryPlan(batchListCriteria(this.selectedOperationId, criteria), this.vnIgnoreCase, this.vvIgnoreCase);
+    return { bodies: plan.bodies.map(withoutSorting) };
+  }
+
+  /** Query mode: nothing is sent when no instance matches. */
+  get queryExecutionBlocked(): boolean {
+    return this.mode === 'query' && this.isProcessInstanceOperation && this.confirmedCount === 0;
+  }
+
+  /** Query mode payloads: one per resolved query, each with the operation's own fields. */
+  private queryPayloads<T extends object>(base: T, queryFirst = false): Array<T & { historicProcessInstanceQuery: Record<string, unknown> }> {
+    return (this.resolvedBatchQueries ?? []).map(query => queryFirst
+      ? { historicProcessInstanceQuery: query, ...base }
+      : { ...base, historicProcessInstanceQuery: query });
+  }
+
+  private payloadJson(payloads: unknown[]): string {
+    return JSON.stringify(payloads.length === 1 ? payloads[0] : payloads, null, 2);
+  }
+
+  /** "Technical details": each request of the execution with its endpoint and payload. */
+  get confirmRequests(): Array<{ endpoint: string; payload: string }> {
+    const parsed = JSON.parse(this.confirmPayloadJson);
+    const payloads = this.mode === 'query' && this.isProcessInstanceOperation && Array.isArray(parsed) ? parsed : [parsed];
+    return payloads.map(payload => ({ endpoint: this.confirmEndpoint, payload: JSON.stringify(payload, null, 2) }));
   }
 
   get selectedCount(): number {
@@ -1031,14 +1127,14 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       if (this.mode === 'instances') {
         return JSON.stringify({ ...base, processInstanceIds: [...this.selectedIds] }, null, 2);
       }
-      return JSON.stringify({ ...base, historicProcessInstanceQuery: this.resolvedBatchQuery ?? this.buildHistoricQueryForBatch() }, null, 2);
+      return this.payloadJson(this.queryPayloads(base));
     }
     if (this.selectedOperationId === 'set-variables') {
       const variables = this.buildVariablesPayload();
       if (this.mode === 'instances') {
         return JSON.stringify({ processInstanceIds: [...this.selectedIds], variables }, null, 2);
       }
-      return JSON.stringify({ historicProcessInstanceQuery: this.buildHistoricQueryForBatch(), variables }, null, 2);
+      return this.payloadJson(this.queryPayloads({ variables }, true));
     }
     if (this.selectedOperationId === 'set-retries-jobs') {
       const base: Record<string, unknown> = { retries: this.retries };
@@ -1048,13 +1144,13 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       if (this.mode === 'instances') {
         return JSON.stringify({ ...base, processInstances: [...this.selectedIds] }, null, 2);
       }
-      return JSON.stringify({ ...base, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() }, null, 2);
+      return this.payloadJson(this.queryPayloads(base));
     }
     if (this.selectedOperationId === 'set-retries-external') {
       if (this.mode === 'instances') {
         return JSON.stringify({ retries: this.retries, processInstanceIds: [...this.selectedIds] }, null, 2);
       }
-      return JSON.stringify({ retries: this.retries, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() }, null, 2);
+      return this.payloadJson(this.queryPayloads({ retries: this.retries }));
     }
     if (this.selectedOperationId === 'delete-decision') {
       const base: Record<string, unknown> = {};
@@ -1107,7 +1203,7 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       if (this.mode === 'instances') {
         return JSON.stringify({ ...base, processInstanceIds: [...this.selectedIds] }, null, 2);
       }
-      return JSON.stringify({ ...base, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() }, null, 2);
+      return this.payloadJson(this.queryPayloads(base));
     }
     if (this.selectedOperationId === 'delete-finished') {
       const base: Record<string, unknown> = {};
@@ -1115,37 +1211,34 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       if (this.mode === 'instances') {
         return JSON.stringify({ ...base, historicProcessInstanceIds: [...this.selectedIds] }, null, 2);
       }
-      return JSON.stringify({ ...base, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() }, null, 2);
+      return this.payloadJson(this.queryPayloads(base));
     }
     if (this.selectedOperationId === 'removal-time-process') {
-      const removalTimePayload: Record<string, unknown> = this.mode === 'instances'
-        ? { historicProcessInstanceIds: [...this.selectedIds] }
-        : { historicProcessInstanceQuery: this.buildHistoricQueryForBatch() };
-
-      if (this.removalTimeMode === 'cleared') {
-        removalTimePayload['clearedRemovalTime'] = true;
-      } else if (this.removalTimeMode === 'calculated') {
-        removalTimePayload['calculatedRemovalTime'] = true;
-      } else if (this.removalTimeMode === 'absolute') {
-        removalTimePayload['absoluteRemovalTime'] = this.removalTimeAbsoluteDateFormatted;
+      const flags = this.removalTimeProcessFlags();
+      if (this.mode === 'instances') {
+        return JSON.stringify({ historicProcessInstanceIds: [...this.selectedIds], ...flags }, null, 2);
       }
-
-      if (this.removalTimeHierarchical) {
-        removalTimePayload['hierarchical'] = true;
-      }
-
-      if (this.removalTimeUpdateInChunks) {
-        removalTimePayload['updateInChunks'] = true;
-      }
-
-      return JSON.stringify(removalTimePayload, null, 2);
+      return this.payloadJson(this.queryPayloads(flags, true));
     }
     const suspended = this.selectedOperationId === 'suspend';
     if (this.mode === 'instances') {
       return JSON.stringify({ suspended, processInstanceIds: [...this.selectedIds] }, null, 2);
     }
-    const query = this.resolvedBatchQuery ?? this.buildHistoricQueryForBatch();
-    return JSON.stringify({ suspended, historicProcessInstanceQuery: query }, null, 2);
+    return this.payloadJson(this.queryPayloads({ suspended }));
+  }
+
+  private removalTimeProcessFlags(): Record<string, unknown> {
+    const flags: Record<string, unknown> = {};
+    if (this.removalTimeMode === 'cleared') {
+      flags['clearedRemovalTime'] = true;
+    } else if (this.removalTimeMode === 'calculated') {
+      flags['calculatedRemovalTime'] = true;
+    } else if (this.removalTimeMode === 'absolute') {
+      flags['absoluteRemovalTime'] = this.removalTimeAbsoluteDateFormatted;
+    }
+    if (this.removalTimeHierarchical) flags['hierarchical'] = true;
+    if (this.removalTimeUpdateInChunks) flags['updateInChunks'] = true;
+    return flags;
   }
 
   get confirmEndpoint(): string {
@@ -1168,7 +1261,10 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       return `POST ${environment.engineUrl}/default/history/decision-instance/set-removal-time`;
     }
     if (this.selectedOperationId === 'delete-running') {
-      return `POST ${environment.engineUrl}/default/process-instance/delete`;
+      // /process-instance/delete ignores historicProcessInstanceQuery: the query has its own endpoint
+      return this.mode === 'query'
+        ? `POST ${environment.engineUrl}/default/process-instance/delete-historic-query-based`
+        : `POST ${environment.engineUrl}/default/process-instance/delete`;
     }
     if (this.selectedOperationId === 'delete-finished') {
       return `POST ${environment.engineUrl}/default/history/process-instance/delete`;
@@ -1177,129 +1273,6 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       return `POST ${environment.engineUrl}/default/history/process-instance/set-removal-time`;
     }
     return `POST ${environment.engineUrl}/default/process-instance/suspended-async`;
-  }
-
-  buildHistoricQueryForBatch(): Record<string, unknown> {
-    let query: Record<string, unknown>;
-    if (this.selectedOperationId === 'activate') {
-      query = { suspended: true, unfinished: true };
-    } else if (this.selectedOperationId === 'delete-running') {
-      query = { unfinished: true };
-      const hasActive = this.filterCriteria.some(f => f.field === 'stateActive');
-      const hasSuspended = this.filterCriteria.some(f => f.field === 'stateSuspended');
-      if (hasActive && !hasSuspended) query['active'] = true;
-      else if (hasSuspended && !hasActive) query['suspended'] = true;
-    } else if (this.selectedOperationId === 'set-retries-jobs') {
-      query = { unfinished: true };
-      const hasActive = this.filterCriteria.some(f => f.field === 'stateActive');
-      const hasSuspended = this.filterCriteria.some(f => f.field === 'stateSuspended');
-      if (hasActive && !hasSuspended) query['active'] = true;
-      else if (hasSuspended && !hasActive) query['suspended'] = true;
-    } else if (this.selectedOperationId === 'set-retries-external') {
-      query = { unfinished: true };
-      const hasActive = this.filterCriteria.some(f => f.field === 'stateActive');
-      const hasSuspended = this.filterCriteria.some(f => f.field === 'stateSuspended');
-      if (hasActive && !hasSuspended) query['active'] = true;
-      else if (hasSuspended && !hasActive) query['suspended'] = true;
-    } else if (this.selectedOperationId === 'delete-finished') {
-      const hasCompleted = this.filterCriteria.some(f => f.field === 'stateCompleted');
-      const hasTerminated = this.filterCriteria.some(f => f.field === 'stateTerminated');
-      if (hasCompleted && !hasTerminated) query = { completed: true };
-      else if (hasTerminated && !hasCompleted) query = { finished: true, internallyTerminated: true };
-      else query = { finished: true };
-    } else if (this.selectedOperationId === 'set-variables') {
-      query = { unfinished: true };
-      const hasActive = this.filterCriteria.some(f => f.field === 'stateActive');
-      const hasSuspended = this.filterCriteria.some(f => f.field === 'stateSuspended');
-      if (hasActive && !hasSuspended) query['active'] = true;
-      else if (hasSuspended && !hasActive) query['suspended'] = true;
-    } else if (this.selectedOperationId === 'correlate') {
-      query = { unfinished: true };
-      const hasActive = this.filterCriteria.some(f => f.field === 'stateActive');
-      const hasSuspended = this.filterCriteria.some(f => f.field === 'stateSuspended');
-      if (hasActive && !hasSuspended) query['active'] = true;
-      else if (hasSuspended && !hasActive) query['suspended'] = true;
-    } else if (this.selectedOperationId === 'removal-time-process') {
-      query = {};
-    } else {
-      query = { active: true, unfinished: true };
-    }
-    for (const f of this.filterCriteria) {
-      switch (f.field) {
-        case 'state':
-          if (f.values.length === 1 && this.selectedOperationId === 'removal-time-process') {
-            const stateValue = f.values[0];
-            switch (stateValue) {
-              case 'active':
-                query['active'] = true;
-                query['unfinished'] = true;
-                break;
-              case 'suspended':
-                query['suspended'] = true;
-                query['unfinished'] = true;
-                break;
-              case 'completed':
-                query['completed'] = true;
-                query['finished'] = true;
-                break;
-              case 'terminated':
-                query['finished'] = true;
-                query['internallyTerminated'] = true;
-                break;
-            }
-          }
-          break;
-        case 'instanceId':
-          if (f.values.length === 1) query['processInstanceId'] = f.values[0];
-          else query['processInstanceIdIn'] = f.values;
-          break;
-        case 'businessKey':
-          query['processInstanceBusinessKeyLike'] = `%${f.values[0]}%`;
-          break;
-        case 'startedAfter':  query['startedAfter']  = f.values[0]; break;
-        case 'startedBefore': query['startedBefore'] = f.values[0]; break;
-        case 'finishedAfter':
-          if (this.lockedFilterState === 'finished') query['finishedAfter'] = f.values[0];
-          break;
-        case 'finishedBefore':
-          if (this.lockedFilterState === 'finished') query['finishedBefore'] = f.values[0];
-          break;
-        case 'processDefinition':
-          if (f.values.length > 0) query['processDefinitionKeyIn'] = f.values;
-          if (f.processDefinitionIds?.length) query['processDefinitionIdIn'] = f.processDefinitionIds;
-          break;
-        case 'variables':
-          if (f.variableLines?.length) {
-            query['variables'] = f.variableLines.map(l => ({
-              name: l.variableName,
-              operator: l.variableOperator,
-              value: l.values[0] ?? ''
-            }));
-          }
-          break;
-        case 'superProcessInstanceId':
-          if (f.values[0]) query['superProcessInstanceId'] = f.values[0];
-          break;
-        case 'subProcessInstanceId':
-          if (f.values[0]) query['subProcessInstanceId'] = f.values[0];
-          break;
-        case 'incidentType':
-          if (f.values[0]) query['incidentType'] = f.values[0];
-          break;
-        case 'incidentMessage':
-          if (f.values[0]) query['incidentMessageLike'] = `%${f.values[0]}%`;
-          break;
-        case 'withIncidents':
-          query['withIncidents'] = true;
-          break;
-        case 'withJobsRetrying':
-          if (this.selectedOperationId !== 'delete-finished' && this.selectedOperationId !== 'set-retries-external') query['withJobsRetrying'] = true;
-          break;
-      }
-    }
-    if (this.vnIgnoreCase) query['variableNamesIgnoreCase'] = true;
-    if (this.vvIgnoreCase) query['variableValuesIgnoreCase'] = true;
-    return query;
   }
 
   buildHistoricDecisionQueryForBatch(): Record<string, unknown> {
@@ -1387,7 +1360,7 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
 
   get modalQueryFilter(): Record<string, unknown> | null {
     if (this.mode !== 'query' || !this.hasActiveCriteria) return null;
-    return this.resolvedBatchQuery ?? this.buildHistoricQueryForBatch();
+    return this.resolvedBatchQueries?.[0] ?? this.historicQueryPlanForBatch().bodies[0] ?? null;
   }
 
   openVariablesModal(): void {
@@ -1468,26 +1441,90 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
   }
 
   execute(): void {
-    if (this.executing) return;
+    if (this.executing || this.checkingQueryCount) return;
+    if (this.mode === 'query' && this.isProcessInstanceOperation) {
+      this.checkQueryCountThenExecute();
+      return;
+    }
+    this.startExecution();
+  }
+
+  /**
+   * Query mode: the operation applies to the instances matching the criteria when it runs. Just
+   * before sending, the engine counts them again with the same queries; when the number differs
+   * from the confirmed one, nothing is sent and the user confirms again (with the new number).
+   */
+  private checkQueryCountThenExecute(): void {
+    this.queryCheck = null;
+    if (!this.resolvedBatchQueries?.length || this.confirmedCount === 0) {
+      this.queryCheck = { kind: 'empty' };
+      this.cdr.markForCheck();
+      return;
+    }
+    this.checkingQueryCount = true;
+    this.cdr.markForCheck();
+    this.cockpitService.countSelection(batchListCriteria(this.selectedOperationId, this.filterCriteria), this.vnIgnoreCase, this.vvIgnoreCase)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ count, overlapping }) => {
+          this.checkingQueryCount = false;
+          if (overlapping) {
+            this.queryCheck = { kind: 'overlap' };
+          } else if (count === 0) {
+            this.queryCheck = { kind: 'empty' };
+            this.confirmedCount = 0;
+          } else if (count !== this.confirmedCount) {
+            this.queryCheck = { kind: 'mismatch', expected: this.confirmedCount, actual: count };
+            this.confirmedCount = count;
+          } else {
+            this.startExecution();
+            return;
+          }
+          this.cdr.markForCheck();
+        },
+        error: () => {
+          this.checkingQueryCount = false;
+          this.queryCheck = { kind: 'failed' };
+          this.cdr.markForCheck();
+        }
+      });
+  }
+
+  /**
+   * Sends the requests one after the other. Every created batch is kept; on an error, the requests
+   * not sent yet are not sent and the batches already created are shown.
+   */
+  private runBatches(requests: Observable<{ id: string }>[], onError: (err: any) => void = () => this.handleBatchError()): void {
+    const created: string[] = [];
+    this.batchIds = [];
+    this.batchPartialFailure = false;
+    from(requests).pipe(concatMap(request => request), takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: batch => created.push(batch.id),
+      complete: () => this.handleBatchSuccess(created),
+      error: err => {
+        this.batchIds = [...created];
+        this.batchPartialFailure = created.length > 0;
+        onError(err);
+      }
+    });
+  }
+
+  private startExecution(): void {
     this.executing = true;
     this.currentStep = 3;
     window.scrollTo(0, 0);
     this.cdr.markForCheck();
+    const byInstances = this.mode === 'instances';
 
     if (this.selectedOperationId === 'set-retries-external') {
-      const retriesPayload = this.mode === 'instances'
-        ? { retries: this.retries, processInstanceIds: [...this.selectedIds] }
-        : { retries: this.retries, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() };
-      this.processInstanceService.setExternalTaskRetriesAsync(retriesPayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: (err) => {
-            const msg: string = err?.error?.message ?? '';
-            this.batchErrorNoExternalTasks = msg.includes('externalTaskIds is empty');
-            this.handleBatchError();
-          }
-        });
+      const requests = byInstances
+        ? [this.processInstanceService.setExternalTaskRetriesAsync({ retries: this.retries, processInstanceIds: [...this.selectedIds] })]
+        : this.queryPayloads({ retries: this.retries }).map(p => this.processInstanceService.setExternalTaskRetriesAsync(p));
+      this.runBatches(requests, (err) => {
+        const msg: string = err?.error?.message ?? '';
+        this.batchErrorNoExternalTasks = msg.includes('externalTaskIds is empty');
+        this.handleBatchError();
+      });
       return;
     }
 
@@ -1496,160 +1533,52 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       if (this.setDueDate && this.retriesDueDate) {
         base.dueDate = formatDueDateForApi(this.retriesDueDate);
       }
-      const retriesPayload = this.mode === 'instances'
-        ? { ...base, processInstances: [...this.selectedIds] }
-        : { ...base, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() };
-      this.processInstanceService.setJobRetriesAsync(retriesPayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: (err) => {
-            const msg: string = err?.error?.message ?? '';
-            this.batchErrorNoJobs = msg.includes('jobIds is empty');
-            this.handleBatchError();
-          }
-        });
+      const requests = byInstances
+        ? [this.processInstanceService.setJobRetriesAsync({ ...base, processInstances: [...this.selectedIds] })]
+        : this.queryPayloads(base).map(p => this.processInstanceService.setJobRetriesAsync(p));
+      this.runBatches(requests, (err) => {
+        const msg: string = err?.error?.message ?? '';
+        this.batchErrorNoJobs = msg.includes('jobIds is empty');
+        this.handleBatchError();
+      });
       return;
     }
 
     if (this.selectedOperationId === 'correlate') {
       const variables = this.buildVariablesPayload(this.correlateVariableDefs);
       const messageName = this.correlateMessageName.trim() || undefined;
-      const hasVars = Object.keys(variables).length > 0;
-      const correlatePayload = this.mode === 'instances'
-        ? { messageName, variables: hasVars ? variables : undefined, processInstanceIds: [...this.selectedIds] }
-        : { messageName, variables: hasVars ? variables : undefined, historicProcessInstanceQuery: this.resolvedBatchQuery ?? this.buildHistoricQueryForBatch() };
-      this.processInstanceService.correlateMessageAsync(correlatePayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      const base = { messageName, variables: Object.keys(variables).length > 0 ? variables : undefined };
+      const requests = byInstances
+        ? [this.processInstanceService.correlateMessageAsync({ ...base, processInstanceIds: [...this.selectedIds] })]
+        : this.queryPayloads(base).map(p => this.processInstanceService.correlateMessageAsync(p));
+      this.runBatches(requests);
       return;
     }
 
     if (this.selectedOperationId === 'set-variables') {
       const variables = this.buildVariablesPayload();
-      const setVarsPayload = this.mode === 'instances'
-        ? { processInstanceIds: [...this.selectedIds], variables }
-        : { historicProcessInstanceQuery: this.resolvedBatchQuery ?? this.buildHistoricQueryForBatch(), variables };
-      this.processInstanceService.setVariablesAsync(setVarsPayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      const requests = byInstances
+        ? [this.processInstanceService.setVariablesAsync({ processInstanceIds: [...this.selectedIds], variables })]
+        : this.queryPayloads({ variables }, true).map(p => this.processInstanceService.setVariablesAsync(p));
+      this.runBatches(requests);
       return;
     }
 
     if (this.selectedOperationId === 'removal-time-process') {
-      if (this.mode !== 'instances') {
-        const statePill = this.filterCriteria.find(f => f.field === 'state');
-        if (statePill && (statePill.values.length > 1 || statePill.values[0] === 'terminated')) {
-          const buildBasePayload = () => {
-            const basePayload: any = {};
-            if (this.removalTimeMode === 'cleared') {
-              basePayload.clearedRemovalTime = true;
-            } else if (this.removalTimeMode === 'calculated') {
-              basePayload.calculatedRemovalTime = true;
-            } else if (this.removalTimeMode === 'absolute') {
-              basePayload.absoluteRemovalTime = this.removalTimeAbsoluteDateFormatted;
-            }
-            if (this.removalTimeHierarchical) {
-              basePayload.hierarchical = true;
-            }
-            if (this.removalTimeUpdateInChunks) {
-              basePayload.updateInChunks = true;
-            }
-            return basePayload;
-          };
-
-          const queries: Record<string, unknown>[] = [];
-          const otherFilters = this.filterCriteria.filter(f => f.field !== 'state');
-
-          for (const stateValue of statePill.values) {
-            const tempFilters = [...otherFilters, { field: 'state' as const, values: [stateValue] }];
-            const savedFilters = this.filterCriteria;
-            this.filterCriteria = tempFilters;
-
-            const query = this.buildHistoricQueryForBatch();
-
-            if (stateValue === 'terminated') {
-              const extQuery: Record<string, unknown> = { ...query, externallyTerminated: true };
-              delete extQuery['internallyTerminated'];
-              queries.push(extQuery);
-              queries.push(query);
-            } else {
-              queries.push(query);
-            }
-
-            this.filterCriteria = savedFilters;
-          }
-
-          const basePayload = buildBasePayload();
-          const batchRequests = queries.map(query =>
-            this.processInstanceService.setRemovalTimeAsync({
-              ...basePayload,
-              historicProcessInstanceQuery: query
-            })
-          );
-
-          forkJoin(batchRequests).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-            next: (batches) => this.handleBatchSuccess(batches[batches.length - 1]),
-            error: () => this.handleBatchError()
-          });
-          return;
-        }
-      }
-
-      const removalTimePayload: {
-        calculatedRemovalTime?: boolean;
-        absoluteRemovalTime?: string;
-        clearedRemovalTime?: boolean;
-        historicProcessInstanceIds?: string[];
-        historicProcessInstanceQuery?: Record<string, unknown>;
-        hierarchical?: boolean;
-        updateInChunks?: boolean;
-      } = this.mode === 'instances'
-        ? { historicProcessInstanceIds: [...this.selectedIds] }
-        : { historicProcessInstanceQuery: this.buildHistoricQueryForBatch() };
-
-      if (this.removalTimeMode === 'cleared') {
-        removalTimePayload.clearedRemovalTime = true;
-      } else if (this.removalTimeMode === 'calculated') {
-        removalTimePayload.calculatedRemovalTime = true;
-      } else if (this.removalTimeMode === 'absolute') {
-        removalTimePayload.absoluteRemovalTime = this.removalTimeAbsoluteDateFormatted;
-      }
-
-      if (this.removalTimeHierarchical) {
-        removalTimePayload.hierarchical = true;
-      }
-
-      if (this.removalTimeUpdateInChunks) {
-        removalTimePayload.updateInChunks = true;
-      }
-
-      this.processInstanceService.setRemovalTimeAsync(removalTimePayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      const flags = this.removalTimeProcessFlags();
+      const requests = byInstances
+        ? [this.processInstanceService.setRemovalTimeAsync({ historicProcessInstanceIds: [...this.selectedIds], ...flags })]
+        : this.queryPayloads(flags, true).map(p => this.processInstanceService.setRemovalTimeAsync(p));
+      this.runBatches(requests);
       return;
     }
 
     if (this.selectedOperationId === 'delete-decision') {
       const deleteReason = this.deleteReason.trim() || undefined;
-      const payload = this.mode === 'instances'
+      const payload = byInstances
         ? { deleteReason, historicDecisionInstanceIds: [...this.selectedDecisionIds] }
         : { deleteReason, historicDecisionInstanceQuery: this.buildHistoricDecisionQueryForBatch() };
-      this.decisionService.deleteDecisionInstancesAsync(payload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      this.runBatches([this.decisionService.deleteDecisionInstancesAsync(payload)]);
       return;
     }
 
@@ -1661,7 +1590,7 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
         historicDecisionInstanceIds?: string[];
         historicDecisionInstanceQuery?: Record<string, unknown>;
         hierarchical?: boolean;
-      } = this.mode === 'instances'
+      } = byInstances
         ? { historicDecisionInstanceIds: [...this.selectedDecisionIds] }
         : { historicDecisionInstanceQuery: this.buildHistoricDecisionQueryForBatch() };
 
@@ -1672,17 +1601,10 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       } else if (this.removalTimeDecisionMode === 'absolute') {
         removalTimePayload.absoluteRemovalTime = this.removalTimeDecisionAbsoluteDateFormatted;
       }
-
       if (this.removalTimeDecisionHierarchical) {
         removalTimePayload.hierarchical = true;
       }
-
-      this.decisionService.setRemovalTimeAsync(removalTimePayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      this.runBatches([this.decisionService.setRemovalTimeAsync(removalTimePayload)]);
       return;
     }
 
@@ -1693,7 +1615,7 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
         clearedRemovalTime?: boolean;
         historicBatchIds?: string[];
         historicBatchQuery?: Record<string, unknown>;
-      } = this.mode === 'instances'
+      } = byInstances
         ? { historicBatchIds: [...this.removalTimeBatchSelectedIds] }
         : { historicBatchQuery: this.buildHistoricBatchQueryForBatch() };
 
@@ -1704,90 +1626,37 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       } else if (this.removalTimeBatchMode === 'absolute') {
         removalTimePayload.absoluteRemovalTime = this.removalTimeBatchAbsoluteDateFormatted;
       }
-
-      this.batchService.setRemovalTimeAsync(removalTimePayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      this.runBatches([this.batchService.setRemovalTimeAsync(removalTimePayload)]);
       return;
     }
 
     if (this.selectedOperationId === 'delete-running') {
-      const deleteReason = this.deleteReason.trim() || undefined;
-      const deletePayload = this.mode === 'instances'
-        ? { deleteReason, skipCustomListeners: this.skipCustomListeners, skipIoMappings: this.skipIoMappings, processInstanceIds: [...this.selectedIds] }
-        : { deleteReason, skipCustomListeners: this.skipCustomListeners, skipIoMappings: this.skipIoMappings, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() };
-      this.processInstanceService.deleteInstancesAsync(deletePayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      const base = {
+        deleteReason: this.deleteReason.trim() || undefined,
+        skipCustomListeners: this.skipCustomListeners,
+        skipIoMappings: this.skipIoMappings
+      };
+      const requests = byInstances
+        ? [this.processInstanceService.deleteInstancesAsync({ ...base, processInstanceIds: [...this.selectedIds] })]
+        : this.queryPayloads(base).map(p => this.processInstanceService.deleteInstancesHistoricQueryAsync(p));
+      this.runBatches(requests);
       return;
     }
 
     if (this.selectedOperationId === 'delete-finished') {
       const deleteReason = this.deleteReason.trim() || undefined;
-      if (this.mode !== 'instances') {
-        const hasTerminated = this.filterCriteria.some(f => f.field === 'stateTerminated');
-        const hasCompleted = this.filterCriteria.some(f => f.field === 'stateCompleted');
-        if (hasTerminated && !hasCompleted) {
-          const intQuery = this.buildHistoricQueryForBatch();
-          const extQuery: Record<string, unknown> = { ...intQuery, externallyTerminated: true };
-          delete extQuery['internallyTerminated'];
-          forkJoin([
-            this.processInstanceService.deleteFinishedInstancesAsync({ deleteReason, historicProcessInstanceQuery: extQuery }),
-            this.processInstanceService.deleteFinishedInstancesAsync({ deleteReason, historicProcessInstanceQuery: intQuery }),
-          ]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-            next: ([, batch]) => this.handleBatchSuccess(batch),
-            error: () => this.handleBatchError()
-          });
-          return;
-        }
-      }
-      const deleteFinishedPayload = this.mode === 'instances'
-        ? { deleteReason, historicProcessInstanceIds: [...this.selectedIds] }
-        : { deleteReason, historicProcessInstanceQuery: this.buildHistoricQueryForBatch() };
-      this.processInstanceService.deleteFinishedInstancesAsync(deleteFinishedPayload)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
+      const requests = byInstances
+        ? [this.processInstanceService.deleteFinishedInstancesAsync({ deleteReason, historicProcessInstanceIds: [...this.selectedIds] })]
+        : this.queryPayloads({ deleteReason }).map(p => this.processInstanceService.deleteFinishedInstancesAsync(p));
+      this.runBatches(requests);
       return;
     }
 
     const suspended = this.selectedOperationId === 'suspend';
-
-    if (this.mode === 'instances') {
-      this.processInstanceService.suspendInstancesAsync({ suspended, processInstanceIds: [...this.selectedIds] })
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
-      return;
-    }
-
-    const doSuspend = (query: Record<string, unknown>) => {
-      this.processInstanceService.suspendInstancesAsync({ suspended, historicProcessInstanceQuery: query })
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: batch => this.handleBatchSuccess(batch),
-          error: () => this.handleBatchError()
-        });
-    };
-
-    if (this.resolvedBatchQuery) {
-      doSuspend(this.resolvedBatchQuery);
-    } else {
-      this.buildQueryBodyAsync$().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-        next: query => doSuspend(query),
-        error: () => doSuspend(this.buildHistoricQueryForBatch())
-      });
-    }
+    const requests = byInstances
+      ? [this.processInstanceService.suspendInstancesAsync({ suspended, processInstanceIds: [...this.selectedIds] })]
+      : this.queryPayloads({ suspended }).map(p => this.processInstanceService.suspendInstancesAsync(p));
+    this.runBatches(requests);
   }
 
   reset(): void {
@@ -1796,6 +1665,8 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
     this.selectedOperationId = null;
     this.resetForm();
     this.batchId = null;
+    this.batchIds = [];
+    this.batchPartialFailure = false;
     this.batchError = false;
     this.batchErrorNoExternalTasks = false;
     this.batchErrorNoJobs = false;
@@ -1860,8 +1731,9 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
     }
   }
 
-  private handleBatchSuccess(batch: { id: string }): void {
-    this.batchId = batch.id;
+  private handleBatchSuccess(batchIds: string[]): void {
+    this.batchIds = batchIds;
+    this.batchId = batchIds[batchIds.length - 1] ?? null;
     this.executing = false;
     this.signalBatchSuccessToSearch();
     this.clearSessionStorage();
@@ -1938,6 +1810,9 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
 
       const restoredStep: number = state.step ?? 1;
       this.currentStep = restoredStep >= 3 ? 1 : restoredStep as 1 | 2;
+      if (this.currentStep === 2 && this.mode === 'query' && this.isProcessInstanceOperation) {
+        this.currentStep = 1;
+      }
 
       if (this.currentStep === 1 && (this.selectedOperationId === 'suspend' || this.selectedOperationId === 'activate' || this.selectedOperationId === 'delete-running' || this.selectedOperationId === 'delete-finished' || this.selectedOperationId === 'set-retries-jobs' || this.selectedOperationId === 'set-retries-external' || this.selectedOperationId === 'set-variables' || this.selectedOperationId === 'correlate' || this.selectedOperationId === 'removal-time-process')) {
         this.loadInstances();
@@ -1958,51 +1833,6 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
       this.clearSessionStorage();
     } catch {
     }
-  }
-
-  private resolveAsyncFields$(criteria: MultiValueFilter[]): Observable<string[] | null> {
-    const activityPill = criteria.find(f => f.field === 'activityId');
-    const incidentPill = criteria.find(f => f.field === 'incidentId');
-    if (!activityPill && !incidentPill) return of(null);
-
-    const activityIds$ = activityPill?.values[0]
-      ? this.processInstanceService.getRuntimeInstanceIdsByActivity({ activityIdIn: [activityPill.values[0]] })
-      : of(null as string[] | null);
-
-    const incidentProcId$ = incidentPill?.values[0]
-      ? this.processInstanceService.getProcessInstanceIdByIncident(incidentPill.values[0])
-      : of(null as string | null);
-
-    return forkJoin({ activityIds: activityIds$, incidentProcId: incidentProcId$ }).pipe(
-      map(({ activityIds, incidentProcId }) => {
-        const actSet = activityIds ? new Set(activityIds) : null;
-        if (actSet && incidentProcId) {
-          return actSet.has(incidentProcId) ? [incidentProcId] : [];
-        } else if (actSet) {
-          return [...actSet];
-        } else if (incidentProcId) {
-          return [incidentProcId];
-        }
-        return [];
-      }),
-      catchError(() => of(null))
-    );
-  }
-
-  buildQueryBodyAsync$(): Observable<Record<string, unknown>> {
-    const base = this.buildHistoricQueryForBatch();
-    const hasAsync = this.filterCriteria.some(f => f.field === 'activityId' || f.field === 'incidentId');
-    if (!hasAsync) return of(base);
-
-    return this.resolveAsyncFields$(this.filterCriteria).pipe(
-      map(resolvedIds => {
-        if (resolvedIds !== null) {
-          base['processInstanceIds'] = resolvedIds;
-        }
-        return base;
-      }),
-      catchError(() => of(base))
-    );
   }
 
   private loadActivitiesFromFilter(): void {
@@ -2061,44 +1891,23 @@ export class BatchOperationsWizardComponent implements OnInit, OnDestroy {
   }
 
   protected buildDisplayStatePill(operationId: string | null, filterCriteria: MultiValueFilter[]): MultiValueFilter | null {
-    if (operationId === 'activate') return { field: 'state', values: ['suspended'] };
-    if (operationId === 'delete-finished') {
-      const hasCompleted = filterCriteria.some(f => f.field === 'stateCompleted');
-      const hasTerminated = filterCriteria.some(f => f.field === 'stateTerminated');
-      const stateValue = (hasCompleted && !hasTerminated) ? 'completed'
-        : (hasTerminated && !hasCompleted) ? 'terminated'
-        : 'finished';
-      return { field: 'state', values: [stateValue] };
-    }
-    if (operationId === 'delete-running' || operationId === 'set-retries-jobs'
-        || operationId === 'set-retries-external' || operationId === 'set-variables'
-        || operationId === 'correlate') {
-      const hasActive = filterCriteria.some(f => f.field === 'stateActive');
-      const hasSuspended = filterCriteria.some(f => f.field === 'stateSuspended');
-      const stateValue = (hasActive && !hasSuspended) ? 'active'
-        : (hasSuspended && !hasActive) ? 'suspended'
-        : 'unfinished';
-      return { field: 'state', values: [stateValue] };
-    }
-    if (operationId === 'removal-time-process') {
-      const statePill = filterCriteria.find(f => f.field === 'state');
-      if (statePill && statePill.values.length > 0) {
-        return statePill;
-      }
-      return null;
-    }
-    return { field: 'state', values: ['active'] };
+    return displayStatePill(operationId, filterCriteria);
   }
 
   get lockedFilterState(): string | null {
-    if (this.selectedOperationId === 'activate') return 'suspended';
-    if (this.selectedOperationId === 'delete-running') return 'unfinished';
-    if (this.selectedOperationId === 'set-retries-jobs') return 'unfinished';
-    if (this.selectedOperationId === 'set-retries-external') return 'unfinished';
-    if (this.selectedOperationId === 'delete-finished') return 'finished';
-    if (this.selectedOperationId === 'set-variables') return 'unfinished';
-    if (this.selectedOperationId === 'correlate') return 'unfinished';
-    if (this.selectedOperationId === 'removal-time-process') return null;
+    return BatchOperationsWizardComponent.lockedStateOf(this.selectedOperationId);
+  }
+
+  /** State the filter panel is locked to for an operation (null: the user chooses). */
+  static lockedStateOf(operationId: string | null): string | null {
+    if (operationId === 'activate') return 'suspended';
+    if (operationId === 'delete-running') return 'unfinished';
+    if (operationId === 'set-retries-jobs') return 'unfinished';
+    if (operationId === 'set-retries-external') return 'unfinished';
+    if (operationId === 'delete-finished') return 'finished';
+    if (operationId === 'set-variables') return 'unfinished';
+    if (operationId === 'correlate') return 'unfinished';
+    if (operationId === 'removal-time-process') return null;
     return 'active';
   }
 

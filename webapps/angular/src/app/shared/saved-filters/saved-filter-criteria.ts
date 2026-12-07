@@ -23,6 +23,10 @@ const SUPPORTED_FIELDS: Record<SavedFilterScreen, ReadonlySet<string>> = {
   ])
 };
 
+export function isCriterionAvailableOnScreen(field: string, screen: SavedFilterScreen): boolean {
+  return SUPPORTED_FIELDS[screen].has(field);
+}
+
 const SUPPORTED_STATES: Record<SavedFilterScreen, ReadonlySet<StateValue>> = {
   search: new Set<StateValue>(STATE_VALUES),
   migration: new Set<StateValue>(['active', 'suspended'])

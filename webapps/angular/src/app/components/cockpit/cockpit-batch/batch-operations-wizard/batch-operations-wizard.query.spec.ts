@@ -6,6 +6,9 @@ import { MultiValueFilter } from '../../../../services/cockpit.service';
 import { InstanceFilterPanelComponent } from '../../../../shared/instance-filter-panel/instance-filter-panel';
 import { VariableDef } from './variable-definitions-modal/variable-definitions-modal';
 
+
+import { componentFor, executionQueryOf } from '../../../../testing/batch-wizard-harness';
+
 function getLockedFilterState(selectedOperationId: string): string | null {
   const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'lockedFilterState');
   return desc?.get?.call({ selectedOperationId }) as string | null;
@@ -25,7 +28,7 @@ function buildQuery(
   vvIgnoreCase = false
 ): Record<string, unknown> {
   const stub = { selectedOperationId, filterCriteria, vnIgnoreCase, vvIgnoreCase, lockedFilterState: getLockedFilterState(selectedOperationId) };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — buildHistoricQueryForBatch processDefinition', () => {
@@ -427,12 +430,10 @@ function getCorrelatePayload(
     vnIgnoreCase: false,
     vvIgnoreCase: false,
     resolvedBatchQuery: null as Record<string, unknown> | null,
-    buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload,
     ...overrides
   };
-  const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'confirmPayloadJson');
-  return JSON.parse(desc?.get?.call(stub) as string);
+  return JSON.parse(componentFor(stub).confirmPayloadJson);
 }
 
 describe('BatchOperationsWizardComponent — correlate: confirmPayloadJson', () => {
@@ -502,16 +503,16 @@ describe('BatchOperationsWizardComponent — correlate: confirmPayloadJson', () 
     expect(payload['historicProcessInstanceQuery']).toBeDefined();
   });
 
-  it('query mode with resolvedBatchQuery — uses resolvedBatchQuery instead of buildHistoricQueryForBatch', () => {
-    const resolved = { unfinished: true, processInstanceIdIn: ['p-1', 'p-2'] };
-    const payload = getCorrelatePayload('query', {
-      correlateMessageName: 'done',
-      resolvedBatchQuery: resolved,
-      selectedIds: new Set()
-    });
+  it('query mode with an Activity ID criterion — native activityIdIn in the query (no IDs frozen at Continue)', () => {
+    const payload = JSON.parse(componentFor({
+      selectedOperationId: 'correlate', mode: 'query', correlateMessageName: 'done',
+      filterCriteria: [{ field: 'activityId', values: ['Task_A', 'Task_B'] }]
+    }).confirmPayloadJson);
     const hq = payload['historicProcessInstanceQuery'] as Record<string, unknown>;
-    expect(hq['processInstanceIdIn']).toEqual(['p-1', 'p-2']);
+    expect(hq).toEqual({ unfinished: true, activityIdIn: ['Task_A', 'Task_B'] });
+    expect(hq['processInstanceIds']).toBeUndefined();
   });
+
 
   it('messageName is trimmed before inclusion — leading/trailing whitespace stripped', () => {
     const payload = getCorrelatePayload('instances', { correlateMessageName: '  msg-name  ' });
@@ -541,11 +542,9 @@ describe('BatchOperationsWizardComponent — correlate: confirmPayloadJson', () 
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload,
     };
-    const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'confirmPayloadJson');
-    const payload = JSON.parse(desc?.get?.call(stub) as string);
+    const payload = JSON.parse(componentFor(stub).confirmPayloadJson);
     expect(payload['variables']['x']).toEqual({ value: 'hello', type: 'String' });
     expect(payload['processInstanceIds']).toContain('inst-a');
   });
@@ -729,13 +728,11 @@ function getCanContinue(stub: Record<string, unknown>): boolean {
 }
 
 function getConfirmPayloadJson(stub: Record<string, unknown>): string {
-  const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'confirmPayloadJson');
-  return desc?.get?.call(stub) as string;
+  return componentFor(stub).confirmPayloadJson;
 }
 
 function getConfirmEndpoint(stub: Record<string, unknown>): string {
-  const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'confirmEndpoint');
-  return desc?.get?.call(stub) as string;
+  return componentFor(stub).confirmEndpoint;
 }
 
 // ─── set-retries-jobs: buildHistoricQueryForBatch ──────────────────────────
@@ -873,7 +870,6 @@ describe('BatchOperationsWizardComponent — set-retries-jobs: confirmPayloadJso
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
     expect(payload['retries']).toBe(5);
@@ -894,7 +890,6 @@ describe('BatchOperationsWizardComponent — set-retries-jobs: confirmPayloadJso
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
     expect(payload['retries']).toBe(3);
@@ -912,7 +907,6 @@ describe('BatchOperationsWizardComponent — set-retries-jobs: confirmPayloadJso
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
     expect(payload['retries']).toBe(2);
@@ -931,7 +925,6 @@ describe('BatchOperationsWizardComponent — set-retries-jobs: confirmPayloadJso
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
     expect(payload['dueDate']).toBeUndefined();
@@ -1237,7 +1230,6 @@ describe('BatchOperationsWizardComponent — set-variables: confirmPayloadJson',
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1255,7 +1247,6 @@ describe('BatchOperationsWizardComponent — set-variables: confirmPayloadJson',
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1277,7 +1268,6 @@ describe('BatchOperationsWizardComponent — set-variables: confirmPayloadJson',
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1295,7 +1285,6 @@ describe('BatchOperationsWizardComponent — set-variables: confirmPayloadJson',
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1337,7 +1326,6 @@ describe('BatchOperationsWizardComponent — set-variables: execute payload', ()
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1362,7 +1350,6 @@ describe('BatchOperationsWizardComponent — set-variables: execute payload', ()
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1509,7 +1496,6 @@ describe('BatchOperationsWizardComponent — set-variables: engine constraint (u
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1531,7 +1517,6 @@ describe('BatchOperationsWizardComponent — set-variables: engine constraint (u
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       buildVariablesPayload: BatchOperationsWizardComponent.prototype.buildVariablesPayload
     };
     const payload = JSON.parse(getConfirmPayloadJson(stub));
@@ -1640,11 +1625,9 @@ describe('BatchOperationsWizardComponent — set-retries-external: confirmPayloa
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
       ...overrides
     };
-    const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'confirmPayloadJson');
-    return JSON.parse(desc?.get?.call(stub) as string);
+    return JSON.parse(componentFor(stub).confirmPayloadJson);
   }
 
   it('instances mode — body contains retries and processInstanceIds array', () => {
@@ -1678,8 +1661,7 @@ describe('BatchOperationsWizardComponent — set-retries-external: confirmEndpoi
 
   function getEndpoint(mode: 'instances' | 'query'): string {
     const stub = { selectedOperationId: 'set-retries-external', mode };
-    const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'confirmEndpoint');
-    return desc?.get?.call(stub) as string;
+    return componentFor(stub).confirmEndpoint;
   }
 
   it('instances mode → /external-task/retries-async', () => {
@@ -1752,8 +1734,7 @@ describe('BatchOperationsWizardComponent — batch instances load: no multi-stat
 
 
 function getModalQueryFilter(stub: Record<string, unknown>): Record<string, unknown> | null {
-  const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'modalQueryFilter');
-  return desc?.get?.call(stub) as Record<string, unknown> | null;
+  return componentFor(stub).modalQueryFilter;
 }
 
 describe('BatchOperationsWizardComponent — modalQueryFilter', () => {
@@ -1766,7 +1747,6 @@ describe('BatchOperationsWizardComponent — modalQueryFilter', () => {
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     };
     const result = getModalQueryFilter(stub);
     expect(result).not.toBeNull();
@@ -1782,7 +1762,6 @@ describe('BatchOperationsWizardComponent — modalQueryFilter', () => {
       filterCriteria: [],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     };
     const result = getModalQueryFilter(stub);
     expect(result).toBeNull();
@@ -1796,7 +1775,6 @@ describe('BatchOperationsWizardComponent — modalQueryFilter', () => {
       filterCriteria: [{ field: 'processDefinition', values: ['order-proc'] }],
       vnIgnoreCase: false,
       vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     };
     const result = getModalQueryFilter(stub);
     expect(result).toBeNull();
@@ -1841,7 +1819,6 @@ describe('BatchOperationsWizardComponent — modalTargetInstanceIds', () => {
       vnIgnoreCase: false,
       vvIgnoreCase: false,
       selectedOperationId: 'set-variables',
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     };
     expect(getModalTargetInstanceIds(instancesStub)).not.toBeNull();
     expect(getModalQueryFilter(instancesStub)).toBeNull();
@@ -1854,7 +1831,6 @@ describe('BatchOperationsWizardComponent — modalTargetInstanceIds', () => {
       vnIgnoreCase: false,
       vvIgnoreCase: false,
       selectedOperationId: 'set-variables',
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     };
     expect(getModalTargetInstanceIds(queryStub)).toBeNull();
     expect(getModalQueryFilter(queryStub)).not.toBeNull();
@@ -1867,7 +1843,6 @@ describe('BatchOperationsWizardComponent — modalTargetInstanceIds', () => {
       vnIgnoreCase: false,
       vvIgnoreCase: false,
       selectedOperationId: 'set-variables',
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
     };
     expect(getModalTargetInstanceIds(queryNoCriteriaStub)).toBeNull();
     expect(getModalQueryFilter(queryNoCriteriaStub)).toBeNull();
@@ -1962,21 +1937,23 @@ describe('BatchOperationsWizardComponent — buildHistoricQueryForBatch: extende
     expect(result['unfinished']).toBe(true);
   });
 
-  it('activityId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('activityId criterion → native activityIdIn (running executions), evaluated by the engine at execution', () => {
     const result = buildQuery('suspend', [
       { field: 'activityId', values: ['task-1'] }
     ]);
     expect(result['activityId']).toBeUndefined();
+    expect(result['activityIdIn']).toEqual(['task-1']);
     expect(result['activeActivityIdIn']).toBeUndefined();
     expect(result['active']).toBe(true);
     expect(result['unfinished']).toBe(true);
   });
 
-  it('incidentId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('incidentId criterion → native incidentIdIn, evaluated by the engine at execution', () => {
     const result = buildQuery('suspend', [
       { field: 'incidentId', values: ['inc-789'] }
     ]);
     expect(result['incidentId']).toBeUndefined();
+    expect(result['incidentIdIn']).toEqual(['inc-789']);
     expect(result['active']).toBe(true);
     expect(result['unfinished']).toBe(true);
   });
@@ -2260,7 +2237,7 @@ function buildDeleteRunningQuery(filterCriteria: MultiValueFilter[]): Record<str
     vnIgnoreCase: false,
     vvIgnoreCase: false,
   };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — delete-running: Active/Suspended narrowing', () => {
@@ -2352,15 +2329,17 @@ describe('BatchOperationsWizardComponent — delete-running: extended criteria i
     expect(result['unfinished']).toBe(true);
   });
 
-  it('activityId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('activityId criterion → native activityIdIn (running executions), evaluated by the engine at execution', () => {
     const result = buildDeleteRunningQuery([{ field: 'activityId', values: ['task-review'] }]);
     expect(result['activityId']).toBeUndefined();
+    expect(result['activityIdIn']).toEqual(['task-review']);
     expect(result['unfinished']).toBe(true);
   });
 
-  it('incidentId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('incidentId criterion → native incidentIdIn, evaluated by the engine at execution', () => {
     const result = buildDeleteRunningQuery([{ field: 'incidentId', values: ['inc-id-999'] }]);
     expect(result['incidentId']).toBeUndefined();
+    expect(result['incidentIdIn']).toEqual(['inc-id-999']);
     expect(result['unfinished']).toBe(true);
   });
 
@@ -2423,7 +2402,7 @@ function buildDeleteFinishedQuery(filterCriteria: MultiValueFilter[]): Record<st
     vnIgnoreCase: false,
     vvIgnoreCase: false,
   };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — delete-finished: base query and Completed/Terminated narrowing', () => {
@@ -2435,20 +2414,16 @@ describe('BatchOperationsWizardComponent — delete-finished: base query and Com
     expect(result['externallyTerminated']).toBeUndefined();
   });
 
-  it('stateCompleted pill only → { completed: true }', () => {
+  it('stateCompleted pill only → { completed: true, finished: true } (the query of the list)', () => {
     const result = buildDeleteFinishedQuery([{ field: 'stateCompleted', values: [] }]);
     expect(result['completed']).toBe(true);
-    expect(result['finished']).toBeUndefined();
+    expect(result['finished']).toBe(true);
     expect(result['externallyTerminated']).toBeUndefined();
   });
 
-  it('stateTerminated pill only → { finished: true, internallyTerminated: true }', () => {
+  it('stateTerminated pill only → one query: externally OR internally terminated (as the list)', () => {
     const result = buildDeleteFinishedQuery([{ field: 'stateTerminated', values: [] }]);
-    expect(result['finished']).toBe(true);
-    expect(result['internallyTerminated']).toBe(true);
-    expect(result['externallyTerminated']).toBeUndefined();
-    expect(result['orQueries']).toBeUndefined();
-    expect(result['completed']).toBeUndefined();
+    expect(result).toEqual({ orQueries: [{ externallyTerminated: true, internallyTerminated: true }] });
   });
 
   it('both stateCompleted + stateTerminated pills → { finished: true } (same as default)', () => {
@@ -2470,16 +2445,15 @@ describe('BatchOperationsWizardComponent — delete-finished: base query and Com
     expect(result['processDefinitionKeyIn']).toEqual(['order-proc']);
   });
 
-  it('stateTerminated combined with superProcessInstanceId', () => {
-    const result = buildDeleteFinishedQuery([
+  it('stateTerminated combined with superProcessInstanceId: the query keeps the parent', () => {
+    const criteria: MultiValueFilter[] = [
       { field: 'superProcessInstanceId', values: ['parent-abc'] },
       { field: 'stateTerminated', values: [] },
-    ]);
-    expect(result['finished']).toBe(true);
-    expect(result['internallyTerminated']).toBe(true);
-    expect(result['externallyTerminated']).toBeUndefined();
-    expect(result['orQueries']).toBeUndefined();
-    expect(result['superProcessInstanceId']).toBe('parent-abc');
+    ];
+    expect(buildDeleteFinishedQuery(criteria)).toEqual({
+      superProcessInstanceId: 'parent-abc',
+      orQueries: [{ externallyTerminated: true, internallyTerminated: true }]
+    });
   });
 
 });
@@ -2511,9 +2485,10 @@ describe('BatchOperationsWizardComponent — delete-finished: extended criteria'
     expect(result['finished']).toBe(true);
   });
 
-  it('incidentId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('incidentId criterion → native incidentIdIn, evaluated by the engine at execution', () => {
     const result = buildDeleteFinishedQuery([{ field: 'incidentId', values: ['inc-999'] }]);
     expect(result['incidentId']).toBeUndefined();
+    expect(result['incidentIdIn']).toEqual(['inc-999']);
     expect(result['finished']).toBe(true);
   });
 
@@ -2552,7 +2527,7 @@ function buildRetriesJobsQuery(filterCriteria: MultiValueFilter[]): Record<strin
     vnIgnoreCase: false,
     vvIgnoreCase: false,
   };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — set-retries-jobs: Active/Suspended narrowing', () => {
@@ -2629,15 +2604,17 @@ describe('BatchOperationsWizardComponent — set-retries-jobs: extended criteria
     expect(result['unfinished']).toBe(true);
   });
 
-  it('activityId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('activityId criterion → native activityIdIn (running executions), evaluated by the engine at execution', () => {
     const result = buildRetriesJobsQuery([{ field: 'activityId', values: ['task-review'] }]);
     expect(result['activityId']).toBeUndefined();
+    expect(result['activityIdIn']).toEqual(['task-review']);
     expect(result['unfinished']).toBe(true);
   });
 
-  it('incidentId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('incidentId criterion → native incidentIdIn, evaluated by the engine at execution', () => {
     const result = buildRetriesJobsQuery([{ field: 'incidentId', values: ['inc-999'] }]);
     expect(result['incidentId']).toBeUndefined();
+    expect(result['incidentIdIn']).toEqual(['inc-999']);
     expect(result['unfinished']).toBe(true);
   });
 
@@ -2673,7 +2650,7 @@ function buildRetriesExternalQuery(filterCriteria: MultiValueFilter[]): Record<s
     vnIgnoreCase: false,
     vvIgnoreCase: false,
   };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — set-retries-external: Active/Suspended narrowing', () => {
@@ -2744,15 +2721,17 @@ describe('BatchOperationsWizardComponent — set-retries-external: extended crit
     expect(result['unfinished']).toBe(true);
   });
 
-  it('activityId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('activityId criterion → native activityIdIn (running executions), evaluated by the engine at execution', () => {
     const result = buildRetriesExternalQuery([{ field: 'activityId', values: ['ext-task-1'] }]);
     expect(result['activityId']).toBeUndefined();
+    expect(result['activityIdIn']).toEqual(['ext-task-1']);
     expect(result['unfinished']).toBe(true);
   });
 
-  it('incidentId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('incidentId criterion → native incidentIdIn, evaluated by the engine at execution', () => {
     const result = buildRetriesExternalQuery([{ field: 'incidentId', values: ['inc-999'] }]);
     expect(result['incidentId']).toBeUndefined();
+    expect(result['incidentIdIn']).toEqual(['inc-999']);
     expect(result['unfinished']).toBe(true);
   });
 
@@ -2798,7 +2777,7 @@ function buildSetVariablesQuery(filterCriteria: MultiValueFilter[]): Record<stri
     vnIgnoreCase: false,
     vvIgnoreCase: false,
   };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — set-variables: Active/Suspended narrowing', () => {
@@ -2895,15 +2874,17 @@ describe('BatchOperationsWizardComponent — set-variables: extended criteria in
     expect(result['unfinished']).toBe(true);
   });
 
-  it('activityId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('activityId criterion → native activityIdIn (running executions), evaluated by the engine at execution', () => {
     const result = buildSetVariablesQuery([{ field: 'activityId', values: ['task-review'] }]);
     expect(result['activityId']).toBeUndefined();
+    expect(result['activityIdIn']).toEqual(['task-review']);
     expect(result['unfinished']).toBe(true);
   });
 
-  it('incidentId criterion is NOT included in sync buildHistoricQueryForBatch — resolved asynchronously', () => {
+  it('incidentId criterion → native incidentIdIn, evaluated by the engine at execution', () => {
     const result = buildSetVariablesQuery([{ field: 'incidentId', values: ['inc-999'] }]);
     expect(result['incidentId']).toBeUndefined();
+    expect(result['incidentIdIn']).toEqual(['inc-999']);
     expect(result['unfinished']).toBe(true);
   });
 
@@ -2936,55 +2917,27 @@ describe('BatchOperationsWizardComponent — set-variables: extended criteria in
 });
 
 
-describe('BatchOperationsWizardComponent — set-variables: modalQueryFilter uses resolvedBatchQuery', () => {
+describe('BatchOperationsWizardComponent — set-variables: modalQueryFilter is the query of the selection', () => {
 
-  it('resolvedBatchQuery present → returned directly (async criteria like activityId included)', () => {
-    const resolved = { unfinished: true, processInstanceIds: ['inst-a', 'inst-b'] };
-    const stub = {
-      selectedOperationId: 'set-variables',
-      mode: 'query',
-      hasActiveCriteria: true,
-      resolvedBatchQuery: resolved,
-      filterCriteria: [{ field: 'activityId', values: ['task-review'] }],
-      vnIgnoreCase: false,
-      vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
-    };
-    const result = getModalQueryFilter(stub);
-    expect(result).toBe(resolved);
-    expect((result as any)['processInstanceIds']).toEqual(['inst-a', 'inst-b']);
+  it('Activity ID criterion → the native query (activityIdIn), before and after Continue', () => {
+    const criteria = [{ field: 'activityId', values: ['task-review'] }];
+    const before = getModalQueryFilter({ selectedOperationId: 'set-variables', mode: 'query', filterCriteria: criteria });
+    expect(before).toEqual({ unfinished: true, activityIdIn: ['task-review'] });
+
+    const after = getModalQueryFilter({
+      selectedOperationId: 'set-variables', mode: 'query', filterCriteria: criteria,
+      variableDefinitions: [{ name: 'x', type: 'String', value: 'y' }]
+    });
+    expect(after).toEqual({ unfinished: true, activityIdIn: ['task-review'] });
   });
 
-  it('resolvedBatchQuery null → falls back to buildHistoricQueryForBatch (sync)', () => {
-    const stub = {
-      selectedOperationId: 'set-variables',
-      mode: 'query',
-      hasActiveCriteria: true,
-      resolvedBatchQuery: null,
-      filterCriteria: [{ field: 'stateActive', values: [] }],
-      vnIgnoreCase: false,
-      vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
-    };
-    const result = getModalQueryFilter(stub);
-    expect(result).not.toBeNull();
-    expect(result!['unfinished']).toBe(true);
-    expect(result!['active']).toBe(true);
+  it('stateActive narrowing → active + unfinished', () => {
+    const result = getModalQueryFilter({ selectedOperationId: 'set-variables', mode: 'query', filterCriteria: [{ field: 'stateActive', values: [] }] });
+    expect(result).toEqual({ active: true, unfinished: true });
   });
 
-  it('resolvedBatchQuery undefined → falls back to buildHistoricQueryForBatch (sync)', () => {
-    const stub = {
-      selectedOperationId: 'set-variables',
-      mode: 'query',
-      hasActiveCriteria: true,
-      filterCriteria: [],
-      vnIgnoreCase: false,
-      vvIgnoreCase: false,
-      buildHistoricQueryForBatch: BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch,
-    };
-    const result = getModalQueryFilter(stub);
-    expect(result).not.toBeNull();
-    expect(result!['unfinished']).toBe(true);
+  it('no criteria → null (no restriction; global search)', () => {
+    expect(getModalQueryFilter({ selectedOperationId: 'set-variables', mode: 'query', filterCriteria: [] })).toBeNull();
   });
 
 });

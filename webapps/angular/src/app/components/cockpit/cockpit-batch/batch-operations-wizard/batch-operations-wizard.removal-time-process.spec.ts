@@ -13,6 +13,9 @@ import { of, forkJoin } from 'rxjs';
 import { BatchOperationsWizardComponent } from './batch-operations-wizard';
 import { MultiValueFilter } from '../../../../services/cockpit.service';
 
+
+
+import { anyInstance, executionQueryOf, wizard } from '../../../../testing/batch-wizard-harness';
 function getLockedFilterState(selectedOperationId: string): string | null {
   const desc = Object.getOwnPropertyDescriptor(BatchOperationsWizardComponent.prototype, 'lockedFilterState');
   return desc?.get?.call({ selectedOperationId }) as string | null;
@@ -29,7 +32,7 @@ function buildQuery(
     vvIgnoreCase: false,
     lockedFilterState: getLockedFilterState(selectedOperationId)
   };
-  return BatchOperationsWizardComponent.prototype.buildHistoricQueryForBatch.call(stub);
+  return executionQueryOf(stub);
 }
 
 describe('BatchOperationsWizardComponent — removal-time-process: buildHistoricQueryForBatch state mapping', () => {
@@ -70,18 +73,11 @@ describe('BatchOperationsWizardComponent — removal-time-process: buildHistoric
     expect(result['unfinished']).toBeUndefined();
   });
 
-  it('single state: terminated → finished=true, internallyTerminated=true', () => {
-    const result = buildQuery('removal-time-process', [
-      { field: 'state', values: ['terminated'] }
-    ]);
-
-    expect(result['finished']).toBe(true);
-    expect(result['internallyTerminated']).toBe(true);
-    expect(result['externallyTerminated']).toBeUndefined();
-    expect(result['completed']).toBeUndefined();
-    expect(result['active']).toBeUndefined();
-    expect(result['suspended']).toBeUndefined();
+  it('single state: terminated → one query: externally OR internally terminated (as the list)', () => {
+    const result = buildQuery('removal-time-process', [{ field: 'state', values: ['terminated'] }]);
+    expect(result).toEqual({ orQueries: [{ externallyTerminated: true, internallyTerminated: true }] });
   });
+
 
   it('no state criterion → no state restrictions in query', () => {
     const result = buildQuery('removal-time-process', [
@@ -96,15 +92,11 @@ describe('BatchOperationsWizardComponent — removal-time-process: buildHistoric
     expect(result['processDefinitionKeyIn']).toEqual(['invoice']);
   });
 
-  it('multiple states in single pill → only first value processed (multi-batch strategy handles rest)', () => {
+  it('active + suspended in one pill → one query with the native unfinished flag', () => {
     const result = buildQuery('removal-time-process', [
       { field: 'state', values: ['active', 'suspended'] }
     ]);
-
-    // buildHistoricQueryForBatch only processes length===1 for state
-    // Multi-state is handled by execute() creating multiple batches
-    expect(result['active']).toBeUndefined();
-    expect(result['suspended']).toBeUndefined();
+    expect(result).toEqual({ unfinished: true });
   });
 
   it('state + processDefinition → both criteria applied', () => {
@@ -225,143 +217,71 @@ describe('BatchOperationsWizardComponent — removal-time-process: execute() pay
   });
 });
 
-describe('BatchOperationsWizardComponent — removal-time-process: multi-batch execution', () => {
+/** Query mode: Continue resolves the list's queries; Execute recounts them, then sends one batch per query. */
+function executeQuery(component: any): void {
+  component.resolvedBatchQueries = component.historicQueryPlanForBatch().bodies;
+  component.instancesTotal = component.resolvedBatchQueries.length;
+  component.processInstanceService.countHistoricProcessInstances = vi.fn(() => of(1));
+  component.execute();
+}
 
-  let component: BatchOperationsWizardComponent;
-  let mockProcessInstanceService: any;
+describe('BatchOperationsWizardComponent — removal-time-process: Query mode execution (real wizard, in-memory engine)', () => {
+  const ended = '2026-02-01T10:00:00.000+0000';
+  const INSTANCES = () => [
+    anyInstance('active', { definitionKey: 'invoice' }),
+    anyInstance('suspended', { definitionKey: 'invoice', state: 'SUSPENDED' }),
+    anyInstance('completed', { definitionKey: 'invoice', state: 'COMPLETED', endTime: ended }),
+    anyInstance('external', { definitionKey: 'invoice', state: 'EXTERNALLY_TERMINATED', endTime: ended }),
+    anyInstance('internal', { definitionKey: 'invoice', state: 'INTERNALLY_TERMINATED', endTime: ended }),
+    anyInstance('other', { definitionKey: 'order' })
+  ];
+  const runWith = (states: string[]) => wizard({
+    operation: 'removal-time-process',
+    criteria: [{ field: 'state', values: states }, { field: 'processDefinition', values: ['invoice'] }],
+    instances: INSTANCES(),
+    setup: c => { c.removalTimeMode = 'calculated'; }
+  }).continue().execute().sent();
 
-  beforeEach(() => {
-    mockProcessInstanceService = {
-      setRemovalTimeAsync: vi.fn((payload) => of({ id: `batch-${Date.now()}` }))
-    };
-
-    component = Object.create(BatchOperationsWizardComponent.prototype);
-    component.processInstanceService = mockProcessInstanceService;
-    component.selectedOperationId = 'removal-time-process';
-    component.mode = 'query';
-    component.selectedIds = new Set(); // Empty in query mode
-    component.removalTimeMode = 'calculated';
-    component.removalTimeAbsoluteDate = '';
-    component.removalTimeHierarchical = false;
-    component.removalTimeUpdateInChunks = false;
-    component.destroyRef = { onDestroy: vi.fn() };
-    component.cdr = { markForCheck: vi.fn() };
+  it('Query mode + single state → one native query (no ids)', () => {
+    const sent = runWith(['active']);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.historicProcessInstanceIds).toBeUndefined();
+    expect(sent[0].body.historicProcessInstanceQuery).toEqual({ active: true, unfinished: true, processDefinitionKeyIn: ['invoice'] });
+    expect(sent[0].selected).toEqual(['active']);
   });
 
-  it('Query mode + single state → historicProcessInstanceQuery only (no ids)', async () => {
-    component.filterCriteria = [
-      { field: 'state', values: ['active'] },
-      { field: 'processDefinition', values: ['invoice'] }
-    ];
-
-    component.execute();
-
-    await new Promise(resolve => setTimeout(resolve, 20));
-
-    const payload = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[0][0];
-
-    expect(payload.historicProcessInstanceIds).toBeUndefined();
-    expect(payload.historicProcessInstanceQuery).toBeDefined();
-    expect(payload.historicProcessInstanceQuery.active).toBe(true);
-    expect(payload.historicProcessInstanceQuery.unfinished).toBe(true);
-    expect(payload.historicProcessInstanceQuery.processDefinitionKeyIn).toEqual(['invoice']);
+  it('Query mode + active and suspended → one batch on the unfinished instances', () => {
+    const sent = runWith(['active', 'suspended']);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.historicProcessInstanceQuery).toEqual({ unfinished: true, processDefinitionKeyIn: ['invoice'] });
+    expect(sent[0].selected).toEqual(['active', 'suspended']);
   });
 
-  it('Query mode + multiple states (active + suspended) → 2 batches created', async () => {
-    component.filterCriteria = [
-      { field: 'state', values: ['active', 'suspended'] },
-      { field: 'processDefinition', values: ['invoice'] }
-    ];
-
-    component.execute();
-
-    await new Promise(resolve => setTimeout(resolve, 30));
-
-    const calls = mockProcessInstanceService.setRemovalTimeAsync.mock.calls;
-    expect(calls.length).toBe(2);
-
-    // First batch: active
-    expect(calls[0][0].historicProcessInstanceQuery.active).toBe(true);
-    expect(calls[0][0].historicProcessInstanceQuery.unfinished).toBe(true);
-    expect(calls[0][0].historicProcessInstanceQuery.processDefinitionKeyIn).toEqual(['invoice']);
-
-    // Second batch: suspended
-    expect(calls[1][0].historicProcessInstanceQuery.suspended).toBe(true);
-    expect(calls[1][0].historicProcessInstanceQuery.unfinished).toBe(true);
-    expect(calls[1][0].historicProcessInstanceQuery.processDefinitionKeyIn).toEqual(['invoice']);
+  it('Query mode + "terminated" → one batch: externally OR internally terminated', () => {
+    const sent = runWith(['terminated']);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.historicProcessInstanceQuery).toEqual({
+      processDefinitionKeyIn: ['invoice'], orQueries: [{ externallyTerminated: true, internallyTerminated: true }]
+    });
+    expect(sent[0].selected).toEqual(['external', 'internal']);
   });
 
-  it('Query mode + "terminated" state → 2 batches (externallyTerminated + internallyTerminated)', async () => {
-    component.filterCriteria = [
-      { field: 'state', values: ['terminated'] },
-      { field: 'processDefinition', values: ['order'] }
-    ];
-
-    component.execute();
-
-    await new Promise(resolve => setTimeout(resolve, 30));
-
-    expect(mockProcessInstanceService.setRemovalTimeAsync).toHaveBeenCalledTimes(2);
-
-    const call1 = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[0][0];
-    const call2 = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[1][0];
-
-    // First batch: externallyTerminated
-    expect(call1.historicProcessInstanceQuery.finished).toBe(true);
-    expect(call1.historicProcessInstanceQuery.externallyTerminated).toBe(true);
-    expect(call1.historicProcessInstanceQuery.processDefinitionKeyIn).toEqual(['order']);
-
-    // Second batch: internallyTerminated
-    expect(call2.historicProcessInstanceQuery.finished).toBe(true);
-    expect(call2.historicProcessInstanceQuery.internallyTerminated).toBe(true);
-    expect(call2.historicProcessInstanceQuery.processDefinitionKeyIn).toEqual(['order']);
+  it('Query mode + 3 states (active + completed + terminated) → one batch with the states in an OR group', () => {
+    const sent = runWith(['active', 'completed', 'terminated']);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.historicProcessInstanceQuery.orQueries).toEqual([
+      { active: true, completed: true, externallyTerminated: true, internallyTerminated: true }
+    ]);
+    expect(sent[0].selected).toEqual(['active', 'completed', 'external', 'internal']);
+    expect(sent[0].body.calculatedRemovalTime).toBe(true);
   });
 
-  it('Query mode + 3 states (active + completed + terminated) → 4 batches total', async () => {
-    component.filterCriteria = [
-      { field: 'state', values: ['active', 'completed', 'terminated'] }
-    ];
-
-    component.execute();
-
-    await new Promise(resolve => setTimeout(resolve, 30));
-
-    const calls = mockProcessInstanceService.setRemovalTimeAsync.mock.calls;
-
-    expect(calls.length).toBe(4);
-
-    // Batch 1: active
-    expect(calls[0][0].historicProcessInstanceQuery.active).toBe(true);
-    expect(calls[0][0].historicProcessInstanceQuery.unfinished).toBe(true);
-
-    // Batch 2: completed
-    expect(calls[1][0].historicProcessInstanceQuery.completed).toBe(true);
-    expect(calls[1][0].historicProcessInstanceQuery.finished).toBe(true);
-
-    // Batch 3: externallyTerminated
-    expect(calls[2][0].historicProcessInstanceQuery.externallyTerminated).toBe(true);
-    expect(calls[2][0].historicProcessInstanceQuery.finished).toBe(true);
-
-    // Batch 4: internallyTerminated
-    expect(calls[3][0].historicProcessInstanceQuery.internallyTerminated).toBe(true);
-    expect(calls[3][0].historicProcessInstanceQuery.finished).toBe(true);
-  });
-
-  it('Instances mode (no multi-state fan-out) → 1 batch regardless of filter', async () => {
-    component.mode = 'instances';
-    component.selectedIds = new Set(['pi-1', 'pi-2', 'pi-3']);
-    component.filterCriteria = [];
-
-    component.execute();
-
-    await new Promise(resolve => setTimeout(resolve, 20));
-
-    const calls = mockProcessInstanceService.setRemovalTimeAsync.mock.calls;
-    expect(calls.length).toBe(1);
-
-    const payload = calls[0][0];
-    expect(payload.historicProcessInstanceIds).toEqual(['pi-1', 'pi-2', 'pi-3']);
-    expect(payload.historicProcessInstanceQuery).toBeUndefined();
+  it('Instances mode → 1 batch with the selected ids', () => {
+    const run = wizard({ operation: 'removal-time-process', mode: 'instances', instances: INSTANCES(), setup: c => { c.removalTimeMode = 'calculated'; } });
+    run.component.selectedIds = new Set(['active', 'completed']);
+    const sent = run.continue().execute().sent();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.historicProcessInstanceIds).toEqual(['active', 'completed']);
   });
 });
 

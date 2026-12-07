@@ -588,13 +588,10 @@ export class ProcessListComponent implements OnInit, OnDestroy {
       }
     }
 
-    // Activity ID filter
     if (this.filters.activityIds.trim()) {
-      body.activeActivityIdIn = this.filters.activityIds.split(',').map(s => s.trim()).filter(s => s);
+      body.activityIdIn = this.filters.activityIds.split(',').map(s => s.trim()).filter(s => s);
     }
 
-    // Date filters — validate coherence and guard against invalid dates
-    // Format: yyyy-MM-ddTHH:mm:ss.SSS+0000 (Camunda expected format with timezone offset)
     if (this.filters.startedAfter) {
       const formatted = this.formatDateForApi(this.filters.startedAfter);
       if (formatted) { body.startedAfter = formatted; }

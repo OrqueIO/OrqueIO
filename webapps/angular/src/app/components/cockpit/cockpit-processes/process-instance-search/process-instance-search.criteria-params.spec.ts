@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { CockpitService, MultiValueFilter } from '../../../../services/cockpit.service';
+import { stateBodyFragment } from '../../../../services/historic-query-bodies';
 
 const HISTORY_PARAMETERS: Set<string> = (() => {
   const dto = readFileSync(join(__dirname,
@@ -53,7 +54,7 @@ describe('Search Instances: every criterion of the menu is a real REST parameter
 
   it('several states: the per-state bodies (terminated = externally or internally) use real parameters', () => {
     for (const state of ['active', 'suspended', 'completed', 'terminated']) {
-      for (const fragment of service.stateBodyFragment.call({}, state) as Record<string, unknown>[]) {
+      for (const fragment of stateBodyFragment(state)) {
         for (const key of Object.keys(fragment)) {
           expect(HISTORY_PARAMETERS, `unknown REST parameter "${key}" for ${state}`).toContain(key);
         }

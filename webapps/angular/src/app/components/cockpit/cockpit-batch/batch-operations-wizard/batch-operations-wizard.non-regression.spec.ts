@@ -10,6 +10,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { BatchOperationsWizardComponent } from './batch-operations-wizard';
 
+
+
+import { componentFor, executionQueryOf } from '../../../../testing/batch-wizard-harness';
 describe('Batch Operations - Non-Regression Tests', () => {
   let component: BatchOperationsWizardComponent;
 
@@ -107,15 +110,17 @@ describe('Batch Operations - Non-Regression Tests', () => {
     });
 
     it('should generate exact payload for removal-time-process in Cleared mode', () => {
-      component.selectedOperationId = 'removal-time-process';
-      component['mode'] = 'query';
-      component['filterCriteria'] = [
-        { field: 'processDefinitionKey', values: ['invoice'] }
-      ];
-      component['removalTimeMode'] = 'cleared';
-      component['removalTimeHierarchical'] = false;
+      // The real wizard: Query mode reaches the confirmation through Continue, which builds the queries
+      component = componentFor({
+        selectedOperationId: 'removal-time-process',
+        mode: 'query',
+        filterCriteria: [{ field: 'processDefinition', values: ['invoice'] }],
+        removalTimeMode: 'cleared',
+        removalTimeHierarchical: false
+      });
 
       const payload = JSON.parse(component.confirmPayloadJson);
+      expect(payload.historicProcessInstanceQuery).toEqual({ processDefinitionKeyIn: ['invoice'] });
 
       expect(payload.clearedRemovalTime).toBe(true);
       expect(payload.hierarchical).toBeUndefined();
@@ -171,7 +176,7 @@ describe('Batch Operations - Non-Regression Tests', () => {
         { field: 'processInstanceBusinessKey', values: ['biz-key'] }
       ];
 
-      const query = component['buildHistoricQueryForBatch']();
+      const query = executionQueryOf(component);
       expect(query).toBeDefined();
       expect(typeof query).toBe('object');
     });

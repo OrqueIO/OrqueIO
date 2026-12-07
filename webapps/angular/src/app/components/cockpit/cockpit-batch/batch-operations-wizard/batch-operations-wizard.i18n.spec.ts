@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { describe, it, expect, beforeAll } from 'vitest';
+import { executionQueryOf } from '../../../../testing/batch-wizard-harness';
 
 /**
  * Regression guard: every i18n key referenced in batch-operations-wizard
@@ -447,7 +448,7 @@ describe('batch-operations-wizard: behavioral contracts', () => {
   });
 
   it('test 22 – query batch payload and count display use the same criteria (Camunda #4910 guard)', () => {
-    // Both buildHistoricQueryForBatch() and searchProcessInstancesGlobalCount()
+    // Both the execution queries (historicQueryPlanForBatch) and searchProcessInstancesGlobalCount()
     // are driven by the same filterCriteria — no separate reconstruction.
     const filterCriteria = [{ field: 'instanceId', values: ['proc-001'] }];
 
@@ -467,13 +468,18 @@ describe('batch-operations-wizard: behavioral contracts', () => {
     expect(batchQuery['active']).toBe(true);
   });
 
-  it('test 23 – confirm querySummary contains "approximately" and "may differ"; instances summary does not', () => {
+  it('test 23 – Query mode confirmation: the number is the current one, checked again before execution (5 languages)', () => {
+    for (const lang of ['en', 'fr', 'de', 'zh-CN', 'zh-TW']) {
+      const t = JSON.parse(readFileSync(join(__dirname, `../../../../../assets/i18n/${lang}.json`), 'utf8'));
+      for (const key of ['querySummary', 'activateQuerySummary', 'deleteRunningQuerySummary', 'deleteFinishedQuerySummary']) {
+        expect(t[`cockpit.batchOps.confirm.${key}`]).toContain('{{count}}');
+      }
+      expect(t['cockpit.batchOps.confirm.queryRunsAtExecution']).toBeTruthy();
+    }
     const en = JSON.parse(readFileSync(join(__dirname, '../../../../../assets/i18n/en.json'), 'utf8'));
-    const querySummary: string = en['cockpit.batchOps.confirm.querySummary'];
-    expect(querySummary).toBeTruthy();
-    expect(querySummary).toContain('approximately');
-    expect(querySummary).toContain('may differ');
-    expect(en['cockpit.batchOps.confirm.suspendSummary']).not.toContain('approximately');
+    expect(en['cockpit.batchOps.confirm.querySummary']).not.toContain('approximately');
+    expect(en['cockpit.batchOps.confirm.queryRunsAtExecution']).toBe(
+      'This operation applies to all instances that match the criteria when it runs. The number is checked again just before execution.');
   });
 
   it('test 24 – instances mode execute path: service called with processInstanceIds, batchId shown in results', () => {
@@ -519,7 +525,6 @@ describe('batch-operations-wizard: behavioral contracts', () => {
   });
 
   it('test 28 – query mode, no criteria: canContinue is true (Continue button active)', () => {
-    // Camunda 7 EE alignment (CAM-6695): empty query is valid — targets all running instances.
     const mode: 'instances' | 'query' = 'query';
     const filterCriteria: unknown[] = []; // no criteria added
 
@@ -538,24 +543,11 @@ describe('batch-operations-wizard: behavioral contracts', () => {
     expect(en['cockpit.batchOps.suspend.queryWarning']).toContain('high load');
   });
 
-  it('test 30 – buildHistoricQueryForBatch with empty criteria returns valid base query (no error)', () => {
-    // Empty filterCriteria → query = { active: true, unfinished: true }
+  it('test 30 – Query mode with empty criteria: one valid query on the running instances (no error)', () => {
+    // Empty filterCriteria → the list query of Suspend: { active: true, unfinished: true }
     // This is a valid payload: Camunda returns count of all running instances.
-    const filterCriteria: unknown[] = [];
-    const vnIgnoreCase = false;
-    const vvIgnoreCase = false;
-
-    // Replicate buildHistoricQueryForBatch() logic
-    const query: Record<string, unknown> = { active: true, unfinished: true };
-    for (const f of filterCriteria) { void f; } // no-op loop
-    if (vnIgnoreCase) query['variableNamesIgnoreCase'] = true;
-    if (vvIgnoreCase) query['variableValuesIgnoreCase'] = true;
-
-    expect(query).toEqual({ active: true, unfinished: true }); // no extra keys added
-    expect(query['active']).toBe(true);
-    expect(query['unfinished']).toBe(true);
-    // No 0-count, no error: empty query targets all running instances
-    expect(Object.keys(query).length).toBe(2);
+    // The real wizard (in-memory engine): Continue builds the execution query
+    expect(executionQueryOf({ selectedOperationId: 'suspend', filterCriteria: [] })).toEqual({ active: true, unfinished: true });
   });
 
   it('test 25 – sessionStorage: configure wizard then simulate navigation return → state restored', () => {

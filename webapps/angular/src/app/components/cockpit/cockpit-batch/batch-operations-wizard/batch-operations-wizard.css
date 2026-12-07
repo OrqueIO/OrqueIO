@@ -783,6 +783,31 @@ app-pagination {
   gap: var(--space-1);
 }
 
+/* One request of the execution (several with one request per business key) */
+.tech-request {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.tech-request + .tech-request {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-color-light);
+}
+
+.tech-request-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.batch-id-list {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
 .tech-label {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);

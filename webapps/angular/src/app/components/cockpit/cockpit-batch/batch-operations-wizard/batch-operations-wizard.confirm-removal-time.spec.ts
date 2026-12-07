@@ -15,6 +15,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { BatchOperationsWizardComponent } from './batch-operations-wizard';
+import { componentFor } from '../../../../testing/batch-wizard-harness';
 
 describe('BatchOperationsWizardComponent — Confirmation screen for removal-time-process', () => {
 
@@ -124,10 +125,16 @@ describe('BatchOperationsWizardComponent — Confirmation screen for removal-tim
 
   describe('Payload — Query mode', () => {
     beforeEach(() => {
-      component.mode = 'query';
-      component.filterCriteria = [];
-      component.vnIgnoreCase = false;
-      component.vvIgnoreCase = false;
+      // The real wizard: Query mode reaches the confirmation through Continue, which builds the queries
+      component = componentFor({
+        selectedOperationId: 'removal-time-process',
+        mode: 'query',
+        removalTimeMode: 'absolute',
+        removalTimeAbsoluteDate: '2026-10-14T18:07',
+        removalTimeHierarchical: false,
+        removalTimeUpdateInChunks: false
+      });
+      expect(component.currentStep).toBe(2);
     });
 
     it('Absolute mode: payload must contain historicProcessInstanceQuery and absoluteRemovalTime', () => {

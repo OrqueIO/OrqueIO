@@ -68,52 +68,47 @@ describe('CockpitService.buildPayloadVariants', () => {
     expect(ps[0].orQueries).toBeUndefined();
   });
 
-  it('should produce one payload variant per value for a variable filter (OR via separate calls)', () => {
+  it('several values of a variable → one payload, the values in an OR group (orQueries)', () => {
     const filters: MultiValueFilter[] = [{
       field: 'variable', values: ['1', '23'],
       variableName: 'orderId', variableOperator: 'eq'
     }];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps.length).toBe(2);
-    expect(ps[0].variables[0]).toEqual({ name: 'orderId', operator: 'eq', value: 1 });
-    expect(ps[1].variables[0]).toEqual({ name: 'orderId', operator: 'eq', value: 23 });
-    expect(ps[0].orQueries).toBeUndefined();
+    expect(ps.length).toBe(1);
+    expect(ps[0].variables).toBeUndefined();
+    expect(ps[0].orQueries).toEqual([{ variables: [
+      { name: 'orderId', operator: 'eq', value: 1 },
+      { name: 'orderId', operator: 'eq', value: 23 }
+    ] }]);
   });
 
-  it('should produce 3 payload variants for a 3-value variable filter', () => {
+  it('3 values of a variable → one OR group with the 3 conditions', () => {
     const filters: MultiValueFilter[] = [{
       field: 'variable', values: ['100', '200', '300'],
       variableName: 'amount', variableOperator: 'eq'
     }];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps.length).toBe(3);
-    expect(ps[0].variables[0]).toEqual({ name: 'amount', operator: 'eq', value: 100 });
-    expect(ps[1].variables[0]).toEqual({ name: 'amount', operator: 'eq', value: 200 });
-    expect(ps[2].variables[0]).toEqual({ name: 'amount', operator: 'eq', value: 300 });
+    expect(ps.length).toBe(1);
+    expect(ps[0].orQueries[0].variables.map((v: any) => v.value)).toEqual([100, 200, 300]);
   });
 
-  it('should cross-product two variable pills: N×M payload variants each carrying one condition per pill', () => {
-    // orderId=[1,23] × status=[active] → 2×1=2 variants, each payload AND's both conditions
+  it('two variable pills: the single-value one in the main query, the multi-value one in an OR group', () => {
     const filters: MultiValueFilter[] = [
       { field: 'variable', values: ['1', '23'], variableName: 'orderId', variableOperator: 'eq' },
       { field: 'variable', values: ['active'], variableName: 'status', variableOperator: 'eq' }
     ];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps.length).toBe(2);
-    expect(ps[0].variables).toEqual([
+    expect(ps.length).toBe(1);
+    expect(ps[0].variables).toEqual([{ name: 'status', operator: 'eq', value: 'active' }]);
+    expect(ps[0].orQueries).toEqual([{ variables: [
       { name: 'orderId', operator: 'eq', value: 1 },
-      { name: 'status',  operator: 'eq', value: 'active' }
-    ]);
-    expect(ps[1].variables).toEqual([
-      { name: 'orderId', operator: 'eq', value: 23 },
-      { name: 'status',  operator: 'eq', value: 'active' }
-    ]);
+      { name: 'orderId', operator: 'eq', value: 23 }
+    ] }]);
   });
 
   it('should AND two different variable lines and OR multiple values within each line (grouped variables pill)', () => {
-    // creditor=[pizza,sushi] × invoiceCategory=[food,beverage] → 2×2=4 variants
-    // Semantics: (creditor=pizza OR creditor=sushi) AND (invoiceCategory=food OR invoiceCategory=beverage)
-    // Each payload carries one value per variable → AND between variables, OR achieved via union of payloads
+    // (creditor=pizza OR creditor=sushi) AND (invoiceCategory=food OR invoiceCategory=beverage):
+    // one OR group per variable; the engine ANDs the groups
     const filters: MultiValueFilter[] = [{
       field: 'variables',
       values: [],
@@ -123,24 +118,11 @@ describe('CockpitService.buildPayloadVariants', () => {
       ]
     }];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps.length).toBe(4);
-    expect(ps[0].variables).toEqual([
-      { name: 'creditor',        operator: 'eq', value: 'pizza' },
-      { name: 'invoiceCategory', operator: 'eq', value: 'food' }
+    expect(ps.length).toBe(1);
+    expect(ps[0].orQueries).toEqual([
+      { variables: [{ name: 'creditor', operator: 'eq', value: 'pizza' }, { name: 'creditor', operator: 'eq', value: 'sushi' }] },
+      { variables: [{ name: 'invoiceCategory', operator: 'eq', value: 'food' }, { name: 'invoiceCategory', operator: 'eq', value: 'beverage' }] }
     ]);
-    expect(ps[1].variables).toEqual([
-      { name: 'creditor',        operator: 'eq', value: 'pizza' },
-      { name: 'invoiceCategory', operator: 'eq', value: 'beverage' }
-    ]);
-    expect(ps[2].variables).toEqual([
-      { name: 'creditor',        operator: 'eq', value: 'sushi' },
-      { name: 'invoiceCategory', operator: 'eq', value: 'food' }
-    ]);
-    expect(ps[3].variables).toEqual([
-      { name: 'creditor',        operator: 'eq', value: 'sushi' },
-      { name: 'invoiceCategory', operator: 'eq', value: 'beverage' }
-    ]);
-    expect(ps[0].orQueries).toBeUndefined();
   });
 
   // ── parseVariableValue type coercion in buildPayloadVariants ──────────
@@ -158,11 +140,10 @@ describe('CockpitService.buildPayloadVariants', () => {
   it('should send each numeric value as a number for a multi-value variable filter', () => {
     const filters: MultiValueFilter[] = [{
       field: 'variable', values: ['20.5', '30'],
-      variableName: 'amount', variableOperator: 'eq'
+      variableName: 'price', variableOperator: 'eq'
     }];
-    const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps[0].variables[0].value).toBe(20.5);
-    expect(ps[1].variables[0].value).toBe(30);
+    const [p] = realSvc.buildPayloadVariants(filters);
+    expect(p.orQueries[0].variables.map((v: any) => v.value)).toEqual([20.5, 30]);
   });
 
   it('should send true/false as booleans for boolean variable values', () => {
@@ -317,15 +298,17 @@ describe('CockpitService.buildPayloadVariants', () => {
     });
   });
 
-  it('should produce 2 payload variants with %abc% and %def% for a multi-value like filter', () => {
+  it('a multi-value like filter → one OR group with %abc% and %def% (values ignore case in the group)', () => {
     const filters: MultiValueFilter[] = [{
       field: 'variable', values: ['abc', 'def'],
       variableName: 'name', variableOperator: 'like'
     }];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps).toHaveLength(2);
-    expect(ps[0].variables[0]).toEqual({ name: 'name', operator: 'like', value: '%abc%' });
-    expect(ps[1].variables[0]).toEqual({ name: 'name', operator: 'like', value: '%def%' });
+    expect(ps).toHaveLength(1);
+    expect(ps[0].orQueries).toEqual([{
+      variableValuesIgnoreCase: true,
+      variables: [{ name: 'name', operator: 'like', value: '%abc%' }, { name: 'name', operator: 'like', value: '%def%' }]
+    }]);
   });
 
   it('should set variableValuesIgnoreCase=true on the payload for a like operator', () => {
@@ -358,9 +341,7 @@ describe('CockpitService.buildPayloadVariants', () => {
 
   // ── same-variable-name OR merging ────────────────────────────────────────
 
-  it('same name+op → values merged (OR semantics): 2 payloads, not 4', () => {
-    // Two lines: orderId=1 and orderId=2 (same name, same op)
-    // → merged into one varPill with values [1,2] → cross-product gives 2 payloads
+  it('same name+op → values merged (OR semantics): one OR group', () => {
     const filters: MultiValueFilter[] = [{
       field: 'variables',
       values: [],
@@ -370,9 +351,11 @@ describe('CockpitService.buildPayloadVariants', () => {
       ]
     }];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps.length).toBe(2);
-    expect(ps[0].variables).toEqual([{ name: 'orderId', operator: 'eq', value: 1 }]);
-    expect(ps[1].variables).toEqual([{ name: 'orderId', operator: 'eq', value: 2 }]);
+    expect(ps.length).toBe(1);
+    expect(ps[0].orQueries).toEqual([{ variables: [
+      { name: 'orderId', operator: 'eq', value: 1 },
+      { name: 'orderId', operator: 'eq', value: 2 }
+    ] }]);
   });
 
   it('same name diff op → AND semantics: kept as separate varPills, 1 payload', () => {
@@ -393,8 +376,7 @@ describe('CockpitService.buildPayloadVariants', () => {
     ]);
   });
 
-  it('3 lines: two share name+op (merged), one different op (separate) → 2 payloads', () => {
-    // orderId=1, orderId=2 → merged; orderId>0 → separate → cross-product 2×1=2 payloads
+  it('3 lines: two share name+op (OR group), one different op (main query, ANDed)', () => {
     const filters: MultiValueFilter[] = [{
       field: 'variables',
       values: [],
@@ -405,12 +387,12 @@ describe('CockpitService.buildPayloadVariants', () => {
       ]
     }];
     const ps = realSvc.buildPayloadVariants(filters);
-    expect(ps.length).toBe(2);
-    // Both payloads carry the gteq constraint AND one of the eq values
-    expect(ps[0].variables).toContainEqual({ name: 'orderId', operator: 'eq',   value: 1 });
-    expect(ps[0].variables).toContainEqual({ name: 'orderId', operator: 'gteq', value: 0 });
-    expect(ps[1].variables).toContainEqual({ name: 'orderId', operator: 'eq',   value: 2 });
-    expect(ps[1].variables).toContainEqual({ name: 'orderId', operator: 'gteq', value: 0 });
+    expect(ps.length).toBe(1);
+    expect(ps[0].variables).toEqual([{ name: 'orderId', operator: 'gteq', value: 0 }]);
+    expect(ps[0].orQueries).toEqual([{ variables: [
+      { name: 'orderId', operator: 'eq', value: 1 },
+      { name: 'orderId', operator: 'eq', value: 2 }
+    ] }]);
   });
 });
 

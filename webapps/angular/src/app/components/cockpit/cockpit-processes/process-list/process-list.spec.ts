@@ -398,7 +398,8 @@ describe('ProcessListComponent', () => {
     it('should include activity ID filter', () => {
       component.filters.activityIds = 'UserTask_1, ServiceTask_1';
       const body = component.buildQueryBody();
-      expect(body.activeActivityIdIn).toEqual(['UserTask_1', 'ServiceTask_1']);
+      expect(body.activityIdIn).toEqual(['UserTask_1', 'ServiceTask_1']);
+      expect(body.activeActivityIdIn).toBeUndefined();
     });
 
     it('should set filterErrors for invalid dates', () => {

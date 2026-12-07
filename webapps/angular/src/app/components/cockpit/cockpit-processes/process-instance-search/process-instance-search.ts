@@ -70,6 +70,7 @@ import {
   SavedFiltersMenuComponent, AppliedSavedFilter
 } from '../../../../shared/saved-filters/saved-filters-menu.component';
 
+import { isCriterionAvailableOnScreen } from '../../../../shared/saved-filters/saved-filter-criteria';
 export const SEARCH_INSTANCES_PATH = '/cockpit/processes/search';
 
 @Component({
@@ -209,6 +210,7 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
   showSavedFiltersMenu = false;
   statusMessage: { type: 'success' | 'error'; text: string } | null = null;
+  linkCriteriaIgnored = false;
   private statusMessageTimeout: ReturnType<typeof setTimeout> | null = null;
 
   ngOnInit(): void {
@@ -314,8 +316,17 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
     if (criteriaJson) {
       try {
-        const urlPills = JSON.parse(criteriaJson) as MultiValueFilter[];
-        if (Array.isArray(urlPills) && urlPills.length > 0) {
+        const linkPills = JSON.parse(criteriaJson) as MultiValueFilter[];
+        // Criteria this screen does not offer (e.g. Activity ID) are not applied and get no pill
+        const urlPills = Array.isArray(linkPills)
+          ? linkPills.filter(p => isCriterionAvailableOnScreen(p?.field, 'search'))
+          : [];
+        if (Array.isArray(linkPills) && urlPills.length < linkPills.length) {
+          this.linkCriteriaIgnored = true;
+          this.activePills = urlPills;
+          this.syncCriteriaToUrl();
+        }
+        if (urlPills.length > 0) {
           this.activePills = urlPills;
           this.variableNamesIgnoreCase = urlParams['vnIgnoreCase'] === 'true';
           this.variableValuesIgnoreCase = urlParams['vvIgnoreCase'] === 'true';
@@ -364,7 +375,7 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
     }
 
     if (persistedState) {
-      this.activePills = persistedState.criteria;
+      this.activePills = persistedState.criteria.filter(p => isCriterionAvailableOnScreen(p.field, 'search'));
       this.variableNamesIgnoreCase = persistedState.variableNamesIgnoreCase;
       this.variableValuesIgnoreCase = persistedState.variableValuesIgnoreCase;
       this.searchCurrentPage = persistedState.currentPage;
@@ -496,26 +507,6 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
 
   private savePageSize(): void {
     localStorage.setItem(this.GLOBAL_SEARCH_PREFS_KEY, JSON.stringify({ pageSize: this.searchPageSize }));
-  }
-
-  private loadFromUrl(): void {
-    // Don't load from URL if state was already restored (avoid double query)
-    if (this.searchExecuted) {
-      return;
-    }
-
-    const params = this.route.snapshot.queryParams;
-    const criteriaJson: string | null = params['criteria'] ?? null;
-    if (!criteriaJson) return;
-    try {
-      const pills = JSON.parse(criteriaJson) as MultiValueFilter[];
-      if (!Array.isArray(pills) || pills.length === 0) return;
-      this.activePills = pills;
-      this.variableNamesIgnoreCase = params['vnIgnoreCase'] === 'true';
-      this.variableValuesIgnoreCase = params['vvIgnoreCase'] === 'true';
-      this.cdr.markForCheck();
-      this.executeSearch();
-    } catch { /* ignore malformed criteria */ }
   }
 
   private syncCriteriaToUrl(): void {
@@ -1218,6 +1209,7 @@ export class ProcessInstanceSearchComponent implements OnInit, OnDestroy {
     // Only clear selection for NEW user-initiated searches (not restoration/pagination)
     const reason = options?.reason || 'user';
     if (reason === 'user') {
+      this.linkCriteriaIgnored = false;
       this.selectedInstanceIds = new Set();
       this.selectedInstanceMetadataCache.clear();
     }

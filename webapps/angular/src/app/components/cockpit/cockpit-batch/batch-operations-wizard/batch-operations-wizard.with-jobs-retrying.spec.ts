@@ -12,6 +12,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { of } from 'rxjs';
 import { BatchOperationsWizardComponent } from './batch-operations-wizard';
 
+
+import { anyInstance, executionQueryOf, wizard } from '../../../../testing/batch-wizard-harness';
 describe('BatchOperationsWizardComponent — With jobs retrying filter for removal-time-process', () => {
 
   describe('buildHistoricQueryForBatch: withJobsRetrying support', () => {
@@ -22,7 +24,7 @@ describe('BatchOperationsWizardComponent — With jobs retrying filter for remov
       component.filterCriteria = pills;
       component.vnIgnoreCase = false;
       component.vvIgnoreCase = false;
-      return component.buildHistoricQueryForBatch();
+      return executionQueryOf(component);
     }
 
     it('removal-time-process: withJobsRetrying pill adds withJobsRetrying=true to query', () => {
@@ -100,78 +102,35 @@ describe('BatchOperationsWizardComponent — With jobs retrying filter for remov
     });
   });
 
-  describe('execute(): removal-time-process with withJobsRetrying in Query mode', () => {
+  describe('execute(): removal-time-process with withJobsRetrying in Query mode (real wizard, in-memory engine)', () => {
+    const INSTANCES = () => [
+      anyInstance('r1', { jobsRetrying: true, definitionKey: 'invoice' }),
+      anyInstance('r2', { definitionKey: 'invoice' }),
+      anyInstance('r3', { jobsRetrying: true, definitionKey: 'other', state: 'SUSPENDED' })
+    ];
+    const runWith = (criteria: Array<{ field: string; values: string[] }>) =>
+      wizard({ operation: 'removal-time-process', criteria: criteria as any, instances: INSTANCES(), setup: c => { c.removalTimeMode = 'cleared'; } })
+        .continue().execute().sent();
 
-    let component: BatchOperationsWizardComponent;
-    let mockProcessInstanceService: any;
-
-    beforeEach(() => {
-      mockProcessInstanceService = {
-        setRemovalTimeAsync: vi.fn().mockReturnValue(of({ id: 'batch-123' }))
-      };
-
-      component = Object.create(BatchOperationsWizardComponent.prototype);
-      component.processInstanceService = mockProcessInstanceService;
-      component.selectedOperationId = 'removal-time-process';
-      component.mode = 'query';
-      component.filterCriteria = [{ field: 'withJobsRetrying', values: [] }];
-      component.vnIgnoreCase = false;
-      component.vvIgnoreCase = false;
-      component.removalTimeMode = 'cleared';
-      component.removalTimeHierarchical = false;
-      component.removalTimeUpdateInChunks = false;
-      component.removalTimeAbsoluteDate = '';
-      component.destroyRef = { onDestroy: vi.fn() };
-      component.cdr = { markForCheck: vi.fn() };
-      component.clearSessionStorage = vi.fn();
+    it('Query mode: withJobsRetrying pill produces query with withJobsRetrying=true', () => {
+      const [sent, ...others] = runWith([{ field: 'withJobsRetrying', values: [] }]);
+      expect(others).toHaveLength(0);
+      expect(sent.path).toBe('/history/process-instance/set-removal-time');
+      expect(sent.body.historicProcessInstanceQuery).toEqual({ withJobsRetrying: true });
+      expect(sent.body.clearedRemovalTime).toBe(true);
+      expect(sent.selected).toEqual(['r1', 'r3']);
     });
 
-    it('Query mode: withJobsRetrying pill produces query with withJobsRetrying=true', async () => {
-      component.execute();
-
-      await new Promise(resolve => setTimeout(resolve, 20));
-
-      expect(mockProcessInstanceService.setRemovalTimeAsync).toHaveBeenCalledTimes(1);
-      const payload = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[0][0];
-
-      expect(payload.historicProcessInstanceQuery).toBeDefined();
-      expect(payload.historicProcessInstanceQuery['withJobsRetrying']).toBe(true);
-      expect(payload.clearedRemovalTime).toBe(true);
+    it('Query mode: withJobsRetrying + State Running produces both parameters', () => {
+      const [sent] = runWith([{ field: 'withJobsRetrying', values: [] }, { field: 'state', values: ['active'] }]);
+      expect(sent.body.historicProcessInstanceQuery).toEqual({ withJobsRetrying: true, active: true, unfinished: true });
+      expect(sent.selected).toEqual(['r1']);
     });
 
-    it('Query mode: withJobsRetrying + State Running produces both parameters', async () => {
-      component.filterCriteria = [
-        { field: 'withJobsRetrying', values: [] },
-        { field: 'state', values: ['active'] }
-      ];
-
-      component.execute();
-
-      await new Promise(resolve => setTimeout(resolve, 20));
-
-      const payload = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[0][0];
-      const query = payload.historicProcessInstanceQuery;
-
-      expect(query['withJobsRetrying']).toBe(true);
-      expect(query['active']).toBe(true);
-      expect(query['unfinished']).toBe(true);
-    });
-
-    it('Query mode: withJobsRetrying + processDefinition produces both parameters', async () => {
-      component.filterCriteria = [
-        { field: 'withJobsRetrying', values: [] },
-        { field: 'processDefinition', values: ['invoice', 'order'] }
-      ];
-
-      component.execute();
-
-      await new Promise(resolve => setTimeout(resolve, 20));
-
-      const payload = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[0][0];
-      const query = payload.historicProcessInstanceQuery;
-
-      expect(query['withJobsRetrying']).toBe(true);
-      expect(query['processDefinitionKeyIn']).toEqual(['invoice', 'order']);
+    it('Query mode: withJobsRetrying + processDefinition produces both parameters', () => {
+      const [sent] = runWith([{ field: 'withJobsRetrying', values: [] }, { field: 'processDefinition', values: ['invoice', 'order'] }]);
+      expect(sent.body.historicProcessInstanceQuery).toEqual({ withJobsRetrying: true, processDefinitionKeyIn: ['invoice', 'order'] });
+      expect(sent.selected).toEqual(['r1']);
     });
   });
 

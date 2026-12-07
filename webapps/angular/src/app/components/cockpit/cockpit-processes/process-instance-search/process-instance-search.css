@@ -1043,7 +1043,8 @@
   font-weight: 500;
 }
 
-.multistate-cap-warning {
+.multistate-cap-warning,
+.link-criteria-ignored {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
@@ -1055,7 +1056,8 @@
   line-height: 1.4;
 }
 
-.multistate-cap-warning fa-icon {
+.multistate-cap-warning fa-icon,
+.link-criteria-ignored fa-icon {
   flex-shrink: 0;
   margin-top: 1px;
 }

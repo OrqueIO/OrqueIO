@@ -1,8 +1,15 @@
 ﻿import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable, of, forkJoin } from 'rxjs';
-import { catchError, map } from 'rxjs/operators';
+import { catchError, map, switchMap } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
+import {
+  buildPayloadVariants,
+  buildPerStateBodies,
+  historicQueryPlan,
+  intersectionBody,
+  withoutSorting
+} from './historic-query-bodies';
 import {
   DashboardService,
   DashboardStats,
@@ -475,20 +482,7 @@ export interface KeysetPage {
 }
 
 
-export function parseVariableValue(raw: string, operator: string): any {
-  if (operator === 'like') {
-    return raw.includes('%') ? raw : `%${raw}%`;
-  }
-  if (raw.toLowerCase() === 'true')  return true;
-  if (raw.toLowerCase() === 'false') return false;
-  if (raw === 'NULL') return null;
-  const trimmed = raw.trim();
-  if (trimmed !== '') {
-    const n = Number(trimmed);
-    if (!isNaN(n)) return n;
-  }
-  return raw;
-}
+export { parseVariableValue } from './historic-query-bodies';
 
 export interface TaskQueryParams {
   assignee?: string;
@@ -1285,257 +1279,90 @@ export class CockpitService {
     variableNamesIgnoreCase = false,
     variableValuesIgnoreCase = false
   ): any[] {
-    const base: any = {};
-    const bkValues: string[] = [];
-    interface VarPill { name: string; op: string; values: string[]; vvIgnoreCase: boolean; }
-    const varPills: VarPill[] = [];
-
-    for (const filter of filters) {
-      switch (filter.field) {
-        case 'businessKey':
-          filter.values.forEach(v => bkValues.push(v));
-          break;
-        case 'instanceId':
-          if (filter.values.length > 0) base.processInstanceIds = filter.values;
-          break;
-        case 'state':
-          if (filter.values.length === 1) {
-            switch (filter.values[0]) {
-              case 'active':     base.active = true; base.unfinished = true; break;
-              case 'suspended':  base.suspended = true; base.unfinished = true; break;
-              case 'completed':  base.completed = true; base.finished = true; break;
-              case 'terminated': base.finished = true; break;
-              case 'unfinished': base.unfinished = true; break;
-              case 'finished':   base.finished = true; break;
-            }
-          }
-          break;
-        case 'withIncidents':
-          base.withIncidents = true;
-          break;
-        case 'withJobsRetrying':
-          base.withJobsRetrying = true;
-          break;
-        case 'processDefinition':
-          if (filter.values.length > 0) base.processDefinitionKeyIn = filter.values;
-          if (filter.processDefinitionIds?.length) base.processDefinitionIdIn = filter.processDefinitionIds;
-          break;
-        case 'startedAfter':
-          if (filter.values[0]) base.startedAfter = filter.values[0];
-          break;
-        case 'startedBefore':
-          if (filter.values[0]) base.startedBefore = filter.values[0];
-          break;
-        case 'finishedAfter':
-          if (filter.values[0]) base.finishedAfter = filter.values[0];
-          break;
-        case 'finishedBefore':
-          if (filter.values[0]) base.finishedBefore = filter.values[0];
-          break;
-        case 'superProcessInstanceId':
-          if (filter.values[0]) base.superProcessInstanceId = filter.values[0];
-          break;
-        case 'subProcessInstanceId':
-          if (filter.values[0]) base.subProcessInstanceId = filter.values[0];
-          break;
-        case 'incidentType':
-          if (filter.values[0]) base.incidentType = filter.values[0];
-          break;
-        case 'incidentMessage':
-          if (filter.values[0]) base.incidentMessageLike = `%${filter.values[0]}%`;
-          break;
-        case 'activityId':
-          if (filter.values.length > 0) base.activeActivityIdIn = filter.values;
-          break;
-        case 'variable':
-          if (filter.variableName && filter.values.length > 0) {
-            const op = filter.variableOperator || 'eq';
-            varPills.push({
-              name: filter.variableName,
-              op,
-              values: filter.values,
-              vvIgnoreCase: op === 'like' || variableValuesIgnoreCase
-            });
-          }
-          break;
-        case 'variables':
-          if (filter.variableLines) {
-            const grouped = new Map<string, { name: string; op: string; values: string[]; vvIgnoreCase: boolean }>();
-            for (const line of filter.variableLines) {
-              if (!line.variableName || line.values.length === 0) continue;
-              const op = line.variableOperator || 'eq';
-              const key = `${line.variableName}::${op}`;
-              if (grouped.has(key)) {
-                const g = grouped.get(key)!;
-                for (const v of line.values) {
-                  if (!g.values.includes(v)) g.values.push(v);
-                }
-              } else {
-                grouped.set(key, {
-                  name: line.variableName,
-                  op,
-                  values: [...line.values],
-                  vvIgnoreCase: op === 'like' || variableValuesIgnoreCase
-                });
-              }
-            }
-            for (const g of grouped.values()) {
-              varPills.push(g);
-            }
-          }
-          break;
-      }
-    }
-
-    if (variableNamesIgnoreCase) base.variableNamesIgnoreCase = true;
-    if (variableValuesIgnoreCase) base.variableValuesIgnoreCase = true;
-
-    // Dimensions: bk values (or [null]) Ã— each variable pill's values
-    const bkDim: Array<string | null> = bkValues.length > 0 ? bkValues : [null];
-    const varDims = varPills.map(p =>
-      p.values.map(v => ({ name: p.name, op: p.op, rawValue: v, vvIgnoreCase: p.vvIgnoreCase }))
-    );
-
-    const allDims: any[][] = [bkDim, ...varDims];
-    const combos = allDims.reduce<any[][]>(
-      (acc, dim) => acc.flatMap(combo => dim.map((item: any) => [...combo, item])),
-      [[]]
-    );
-
-    return combos.map(combo => {
-      const body = { ...base };
-      const bk = combo[0] as string | null;
-      const varItems = combo.slice(1) as Array<{ name: string; op: string; rawValue: string; vvIgnoreCase: boolean }>;
-
-      if (bk !== null) {
-        body.processInstanceBusinessKeyLike = `%${bk.replace(/[%_]/g, '\\$&')}%`;
-      }
-
-      if (varItems.length > 0) {
-        body.variables = varItems.map(item => ({
-          name: item.name,
-          operator: item.op,
-          value: parseVariableValue(item.rawValue, item.op)
-        }));
-        if (varItems.some(item => item.vvIgnoreCase)) {
-          body.variableValuesIgnoreCase = true;
-        }
-      }
-
-      body.sorting = [
-        { sortBy: 'startTime', sortOrder: 'desc' },
-        { sortBy: 'instanceId', sortOrder: 'asc' }
-      ];
-
-      return body;
-    });
+    return buildPayloadVariants(filters, variableNamesIgnoreCase, variableValuesIgnoreCase);
   }
 
+  /**
+   * The instances of the list: one native query (one per business key when the criterion has
+   * several, merged by start time).
+   */
   searchProcessInstancesGlobal(
     filters: MultiValueFilter[],
     variableNamesIgnoreCase = false,
     variableValuesIgnoreCase = false,
     firstResult = 0,
     maxResults = 20,
-    cache?: Map<string, ProcessInstance[]>
+    _cache?: Map<string, ProcessInstance[]>
   ): Observable<ProcessInstance[]> {
-    const statePill = filters.find(f => f.field === 'state');
-    // When all possible states are selected, any instance qualifies â€” drop the state filter
-    if (statePill && this.isExhaustiveStateSelection(statePill.values)) {
-      filters = filters.filter(f => f.field !== 'state');
-    } else if (statePill && (statePill.values.length > 1 || statePill.values[0] === 'terminated')) {
-      const nativeFlag = this.resolveNativeStateFlag(statePill.values);
-      if (nativeFlag) {
-        const resolved: MultiValueFilter[] = [{ field: 'state', values: [nativeFlag] }, ...filters.filter(f => f.field !== 'state')];
-        const nativeVariants = this.buildPayloadVariants(resolved, variableNamesIgnoreCase, variableValuesIgnoreCase);
-        if (nativeVariants.length === 1) {
-          return this.processInstanceService.queryProcessInstances(nativeVariants[0], firstResult, maxResults);
-        }
-        const nativeNeeded = Math.min(firstResult + maxResults, this.CAMUNDA_QUERY_MAX);
-        return forkJoin(
-          nativeVariants.map(body => this.processInstanceService.queryProcessInstances(body, 0, nativeNeeded))
-        ).pipe(map(resultArrays => this.mergeSortSlice(resultArrays, firstResult, maxResults)));
-      }
-      return this.searchPerState(filters, statePill, variableNamesIgnoreCase, variableValuesIgnoreCase, firstResult, maxResults, cache);
+    const { bodies } = historicQueryPlan(filters, variableNamesIgnoreCase, variableValuesIgnoreCase);
+    if (bodies.length === 1) {
+      return this.processInstanceService.queryProcessInstances(bodies[0], firstResult, maxResults);
     }
-    const variants = this.buildPayloadVariants(filters, variableNamesIgnoreCase, variableValuesIgnoreCase);
-    if (variants.length === 1) {
-      return this.processInstanceService.queryProcessInstances(variants[0], firstResult, maxResults);
-    }
-
     const needed = Math.min(firstResult + maxResults, this.CAMUNDA_QUERY_MAX);
     return forkJoin(
-      variants.map(body => this.processInstanceService.queryProcessInstances(body, 0, needed))
+      bodies.map(body => this.processInstanceService.queryProcessInstances(body, 0, needed))
     ).pipe(map(resultArrays => this.mergeSortSlice(resultArrays, firstResult, maxResults)));
   }
 
+  /** Number of distinct instances of the list (see countSelection). */
   searchProcessInstancesGlobalCount(
     filters: MultiValueFilter[],
     variableNamesIgnoreCase = false,
     variableValuesIgnoreCase = false
   ): Observable<number> {
-    const statePill = filters.find(f => f.field === 'state');
-    if (statePill && this.isExhaustiveStateSelection(statePill.values)) {
-      filters = filters.filter(f => f.field !== 'state');
-    } else if (statePill && (statePill.values.length > 1 || statePill.values[0] === 'terminated')) {
-      const nativeFlag = this.resolveNativeStateFlag(statePill.values);
-      if (nativeFlag) {
-        const resolved: MultiValueFilter[] = [{ field: 'state', values: [nativeFlag] }, ...filters.filter(f => f.field !== 'state')];
-        const nativeVariants = this.buildPayloadVariants(resolved, variableNamesIgnoreCase, variableValuesIgnoreCase);
-        if (nativeVariants.length === 1) {
-          return this.processInstanceService.queryProcessInstancesCount(nativeVariants[0]);
-        }
-        return forkJoin(
-          nativeVariants.map(body => this.processInstanceService.queryProcessInstancesCount(body))
-        ).pipe(map(counts => counts.reduce((sum, c) => sum + c, 0)));
+    return this.countSelection(filters, variableNamesIgnoreCase, variableValuesIgnoreCase).pipe(map(r => r.count));
+  }
+
+  /**
+   * Distinct instances matched by the criteria, counted by the engine. One native query: one
+   * /count. Several business keys (one query each): inclusion-exclusion over the intersections,
+   * each counted natively (a subset whose intersection is empty is not extended), so the count is
+   * exact whatever the number of instances. overlapping: an instance matches two business keys.
+   */
+  countSelection(
+    filters: MultiValueFilter[],
+    variableNamesIgnoreCase = false,
+    variableValuesIgnoreCase = false
+  ): Observable<{ count: number; overlapping: boolean }> {
+    const { bodies } = historicQueryPlan(filters, variableNamesIgnoreCase, variableValuesIgnoreCase);
+    const countOf = (body: Record<string, unknown>) => this.processInstanceService.countHistoricProcessInstances(body);
+    if (bodies.length === 1) {
+      return countOf(withoutSorting(bodies[0])).pipe(map(count => ({ count, overlapping: false })));
+    }
+    let total = 0;
+    let overlapping = false;
+    let calls = 0;
+    const level = (subsets: number[][]): Observable<{ count: number; overlapping: boolean }> => {
+      calls += subsets.length;
+      if (subsets.length === 0 || calls > CockpitService.MAX_INTERSECTION_COUNTS) {
+        if (subsets.length > 0) overlapping = true;
+        return of({ count: total, overlapping });
       }
-      return this.countPerState(filters, statePill, variableNamesIgnoreCase, variableValuesIgnoreCase);
-    }
-    const variants = this.buildPayloadVariants(filters, variableNamesIgnoreCase, variableValuesIgnoreCase);
-    if (variants.length === 1) {
-      return this.processInstanceService.queryProcessInstancesCount(variants[0]);
-    }
-    if (filters.some(f => f.field === 'state')) {
-      return forkJoin(
-        variants.map(body => this.processInstanceService.queryProcessInstancesCount(body))
-      ).pipe(map(counts => counts.reduce((sum, c) => sum + c, 0)));
-    }
-    return forkJoin(
-      variants.map(body => this.processInstanceService.queryProcessInstances(body, 0, this.CAMUNDA_QUERY_MAX))
-    ).pipe(map(resultArrays => {
-      const seen = new Set<string>();
-      for (const items of resultArrays) for (const item of items) if (item.id) seen.add(item.id);
-      return seen.size;
-    }));
+      return forkJoin(subsets.map(subset => countOf(intersectionBody(bodies, subset)))).pipe(
+        switchMap(counts => {
+          const size = subsets[0].length;
+          counts.forEach(c => total += size % 2 === 1 ? c : -c);
+          const alive = subsets.filter((_, i) => counts[i] > 0);
+          if (size >= 2 && alive.length > 0) overlapping = true;
+          // Apriori: extend two alive subsets that share all but their last element
+          const aliveKeys = new Set(alive.map(s => s.join(',')));
+          const next: number[][] = [];
+          for (const s of alive) {
+            for (let j = s[s.length - 1] + 1; j < bodies.length; j++) {
+              const candidate = [...s, j];
+              const allAlive = candidate.every((_, drop) => aliveKeys.has(candidate.filter((__, k) => k !== drop).join(',')));
+              if (allAlive) next.push(candidate);
+            }
+          }
+          return level(next);
+        })
+      );
+    };
+    return level(bodies.map((_, i) => [i]));
   }
 
-  private static readonly ALL_STATE_VALUES = new Set<string>(['active', 'suspended', 'completed', 'terminated']);
-
-  private isExhaustiveStateSelection(stateValues: string[]): boolean {
-    return stateValues.length === CockpitService.ALL_STATE_VALUES.size &&
-      stateValues.every(v => CockpitService.ALL_STATE_VALUES.has(v));
-  }
-
-  private resolveNativeStateFlag(stateValues: string[]): string | null {
-    const sorted = [...stateValues].sort().join(',');
-    if (sorted === 'active,suspended') return 'unfinished';
-    if (sorted === 'completed,terminated') return 'finished';
-    return null;
-  }
-
-  // Returns the state-specific body fragments (flags only, no other criteria)
-  private stateBodyFragment(stateVal: string): Record<string, unknown>[] {
-    switch (stateVal) {
-      case 'active':    return [{ active: true, unfinished: true }];
-      case 'suspended': return [{ suspended: true, unfinished: true }];
-      case 'completed': return [{ completed: true, finished: true }];
-      case 'terminated': return [
-        { finished: true, externallyTerminated: true },
-        { finished: true, internallyTerminated: true }
-      ];
-      default: return [];
-    }
-  }
+  /** Above this number of intersection counts the overlap is reported without the exact count. */
+  private static readonly MAX_INTERSECTION_COUNTS = 512;
 
   private buildPerStateBodies(
     filters: MultiValueFilter[],
@@ -1543,47 +1370,7 @@ export class CockpitService {
     variableNamesIgnoreCase: boolean,
     variableValuesIgnoreCase: boolean
   ): any[] {
-    const otherFilters = filters.filter(f => f.field !== 'state');
-    const baseVariants = this.buildPayloadVariants(otherFilters, variableNamesIgnoreCase, variableValuesIgnoreCase);
-    return statePill.values.flatMap(
-      stateVal => this.stateBodyFragment(stateVal).flatMap(
-        flags => baseVariants.map(variant => ({ ...variant, ...flags }))
-      )
-    );
-  }
-
-  private searchPerState(
-    filters: MultiValueFilter[],
-    statePill: MultiValueFilter,
-    variableNamesIgnoreCase: boolean,
-    variableValuesIgnoreCase: boolean,
-    firstResult: number,
-    maxResults: number,
-    cache?: Map<string, ProcessInstance[]>
-  ): Observable<ProcessInstance[]> {
-    const needed = Math.min(firstResult + maxResults, this.CAMUNDA_QUERY_MAX);
-    const bodies = this.buildPerStateBodies(filters, statePill, variableNamesIgnoreCase, variableValuesIgnoreCase);
-
-    const fetches: Observable<ProcessInstance[]>[] = bodies.map(body => {
-      const key = JSON.stringify(body);
-      const cached = cache?.get(key) ?? [];
-
-      if (cached.length >= needed) {
-        return of(cached.slice(0, needed));
-      }
-
-      return this.processInstanceService.queryProcessInstances(body, cached.length, needed - cached.length).pipe(
-        map(delta => {
-          const full = [...cached, ...delta];
-          cache?.set(key, full);
-          return full.slice(0, needed);
-        })
-      );
-    });
-
-    return forkJoin(fetches).pipe(
-      map(resultArrays => this.mergeSortSlice(resultArrays, firstResult, maxResults))
-    );
+    return buildPerStateBodies(filters, statePill, variableNamesIgnoreCase, variableValuesIgnoreCase);
   }
 
   searchPerStatePaged(
@@ -1663,34 +1450,6 @@ export class CockpitService {
     return merged.slice(firstResult, firstResult + maxResults);
   }
 
-
-  private countPerState(
-    filters: MultiValueFilter[],
-    statePill: MultiValueFilter,
-    variableNamesIgnoreCase: boolean,
-    variableValuesIgnoreCase: boolean
-  ): Observable<number> {
-    const bodies = this.buildPerStateBodies(filters, statePill, variableNamesIgnoreCase, variableValuesIgnoreCase);
-    const bkFilter = filters.find(f => f.field === 'businessKey');
-    if (!bkFilter || bkFilter.values.length <= 1) {
-      return forkJoin(
-        bodies.map(body => this.processInstanceService.queryProcessInstancesCount(body))
-      ).pipe(map(counts => counts.reduce((sum, c) => sum + c, 0)));
-    }
-    return forkJoin(
-      bodies.map(body => this.processInstanceService.queryProcessInstances(body, 0, this.CAMUNDA_QUERY_MAX))
-    ).pipe(
-      map(resultArrays => {
-        const seen = new Set<string>();
-        for (const items of resultArrays) {
-          for (const item of items) {
-            if (item.id) seen.add(item.id);
-          }
-        }
-        return seen.size;
-      })
-    );
-  }
 
   // ============================================
   // History Incidents (delegated to ProcessInstanceService)

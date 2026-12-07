@@ -11,55 +11,35 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { of } from 'rxjs';
 import { BatchOperationsWizardComponent } from './batch-operations-wizard';
+import { anyInstance, wizard } from '../../../../testing/batch-wizard-harness';
 
 describe('BatchOperationsWizardComponent — Mode switch regression', () => {
 
-  it('Query mode ignores selectedIds even if not empty (defensive)', async () => {
-    const mockProcessInstanceService = {
-      setRemovalTimeAsync: vi.fn().mockReturnValue(of({ id: 'batch-123' }))
-    };
-
-    const component = Object.create(BatchOperationsWizardComponent.prototype);
-    component.processInstanceService = mockProcessInstanceService;
-    component.selectedOperationId = 'removal-time-process';
-
+  it('Query mode ignores selectedIds even if not empty (defensive, real wizard, in-memory engine)', () => {
+    const run = wizard({
+      operation: 'removal-time-process',
+      mode: 'instances',
+      instances: [anyInstance('pi-1', { definitionKey: 'invoice' }), anyInstance('pi-2', { definitionKey: 'order' })],
+      setup: c => { c.removalTimeMode = 'calculated'; }
+    });
+    const component = run.component;
     // Step 1: Instances mode with 2 selected ids
-    component.mode = 'instances';
+    component.selectedIds = new Set(['pi-1', 'pi-2']);
+    // Step 2: Query mode set without setMode (selectedIds NOT cleared: defensive case)
+    component.mode = 'query';
+    // Step 3: State filter
+    component.onFilterChange({ criteria: [{ field: 'state', values: ['active'] }, { field: 'processDefinition', values: ['invoice'] }], vnIgnoreCase: false, vvIgnoreCase: false } as any);
     component.selectedIds = new Set(['pi-1', 'pi-2']);
 
-    // Step 2: Switch to Query mode (should clear selectedIds via setMode, but test defensive code)
-    component.mode = 'query';
-    // Defensive: selectedIds NOT cleared (simulates bug or manual mode change)
-    // component.selectedIds still has ['pi-1', 'pi-2']
+    // Step 4: Continue and execute
+    const [sent, ...others] = run.continue().execute().sent();
 
-    // Step 3: Apply State filter
-    component.filterCriteria = [
-      { field: 'state', values: ['active'] },
-      { field: 'processDefinition', values: ['invoice'] }
-    ];
-
-    // Step 4: Execute
-    component.removalTimeMode = 'calculated';
-    component.removalTimeHierarchical = false;
-    component.removalTimeUpdateInChunks = false;
-    component.removalTimeAbsoluteDate = '';
-    component.destroyRef = { onDestroy: vi.fn() };
-    component.cdr = { markForCheck: vi.fn() };
-
-    component.execute();
-
-    await new Promise(resolve => setTimeout(resolve, 20));
-
-    // Verify: Only Query is sent, NOT ids
-    const payload = mockProcessInstanceService.setRemovalTimeAsync.mock.calls[0][0];
-
-    expect(payload.historicProcessInstanceIds).toBeUndefined();
-    expect(payload.historicProcessInstanceQuery).toBeDefined();
-    expect(payload.historicProcessInstanceQuery.active).toBe(true);
-    expect(payload.historicProcessInstanceQuery.unfinished).toBe(true);
-    expect(payload.historicProcessInstanceQuery.processDefinitionKeyIn).toEqual(['invoice']);
+    // Only the query is sent, NOT ids; the engine selects pi-1 only
+    expect(others).toHaveLength(0);
+    expect(sent.body.historicProcessInstanceIds).toBeUndefined();
+    expect(sent.body.historicProcessInstanceQuery).toEqual({ active: true, unfinished: true, processDefinitionKeyIn: ['invoice'] });
+    expect(sent.selected).toEqual(['pi-1']);
   });
 
   it('setMode() clears selectedIds when switching from Instances to Query', () => {

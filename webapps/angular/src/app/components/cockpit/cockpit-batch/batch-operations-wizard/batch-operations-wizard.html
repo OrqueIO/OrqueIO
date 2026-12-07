@@ -369,6 +369,12 @@
       </div>
       <!-- /carte 2 -->
 
+      <div *ngIf="isProcessInstanceOperation && selectionIssue" class="danger-warning" role="alert" data-testid="batch-selection-issue">
+        <fa-icon [icon]="faExclamationTriangle"></fa-icon>
+        <span *ngIf="selectionIssue === 'overlap'">{{ 'cockpit.batchOps.selection.overlap' | translate }}</span>
+        <span *ngIf="selectionIssue === 'failed'">{{ 'cockpit.batchOps.selection.failed' | translate }}</span>
+      </div>
+
       <!-- Bouton d'action -->
       <div class="step-footer">
         <button *ngIf="mode === 'instances'"
@@ -794,6 +800,12 @@
 
       </div>
       <!-- /card 2 -->
+
+      <div *ngIf="isProcessInstanceOperation && selectionIssue" class="danger-warning" role="alert" data-testid="batch-selection-issue">
+        <fa-icon [icon]="faExclamationTriangle"></fa-icon>
+        <span *ngIf="selectionIssue === 'overlap'">{{ 'cockpit.batchOps.selection.overlap' | translate }}</span>
+        <span *ngIf="selectionIssue === 'failed'">{{ 'cockpit.batchOps.selection.failed' | translate }}</span>
+      </div>
 
       <!-- Action button -->
       <div class="step-footer">
@@ -1357,6 +1369,13 @@
          [innerHTML]="(mode === 'instances' ? confirmInstancesSummaryKey : confirmQuerySummaryKey)
            | translate: { count: selectedCount.toString(), retries: retries.toString() }">
       </p>
+      <p *ngIf="mode === 'query' && isProcessInstanceOperation" class="confirm-summary" data-testid="batch-query-runs-at-execution">
+        {{ 'cockpit.batchOps.confirm.queryRunsAtExecution' | translate }}
+      </p>
+      <div *ngIf="queryExecutionBlocked && !queryCheck" class="danger-warning" role="status" data-testid="batch-query-no-instances">
+        <fa-icon [icon]="faExclamationTriangle"></fa-icon>
+        <span>{{ 'cockpit.batchOps.confirm.noInstances' | translate }}</span>
+      </div>
 
       <!-- Removal time absolute date summary -->
       <div *ngIf="selectedOperationId === 'removal-time-process' && removalTimeMode === 'absolute'" style="margin-top: 0.75rem; padding: 0.75rem; background: var(--surface-secondary, #f5f5f5); border-radius: 4px;">
@@ -1374,16 +1393,30 @@
         </button>
 
         <div *ngIf="showTechnicalDetails" class="tech-content">
-          <div class="tech-row">
-            <span class="tech-label">{{ 'cockpit.batchOps.confirm.endpoint' | translate }}</span>
-            <code class="tech-value">{{ confirmEndpoint }}</code>
-          </div>
-          <div class="tech-row">
-            <span class="tech-label">{{ 'cockpit.batchOps.confirm.payload' | translate }}</span>
-            <pre class="tech-value">{{ confirmPayloadJson }}</pre>
+          <!-- One block per request of the execution (several with one request per business key) -->
+          <div *ngFor="let request of confirmRequests; let i = index" class="tech-request" data-testid="batch-tech-request">
+            <div *ngIf="confirmRequests.length > 1" class="tech-request-title">
+              {{ 'cockpit.batchOps.confirm.requestNumber' | translate: { index: (i + 1).toString(), total: confirmRequests.length.toString() } }}
+            </div>
+            <div class="tech-row">
+              <span class="tech-label">{{ 'cockpit.batchOps.confirm.endpoint' | translate }}</span>
+              <code class="tech-value">{{ request.endpoint }}</code>
+            </div>
+            <div class="tech-row">
+              <span class="tech-label">{{ 'cockpit.batchOps.confirm.payload' | translate }}</span>
+              <pre class="tech-value">{{ request.payload }}</pre>
+            </div>
           </div>
         </div>
       </div>
+    </div>
+
+    <div *ngIf="queryCheck" class="danger-warning confirm-danger" role="alert" data-testid="batch-query-check">
+      <fa-icon [icon]="faExclamationTriangle"></fa-icon>
+      <span *ngIf="queryCheck.kind === 'mismatch'">{{ 'cockpit.batchOps.confirm.countMismatch' | translate: { expected: queryCheck.expected.toString(), actual: queryCheck.actual.toString() } }}</span>
+      <span *ngIf="queryCheck.kind === 'empty'">{{ 'cockpit.batchOps.confirm.noInstances' | translate }}</span>
+      <span *ngIf="queryCheck.kind === 'overlap'">{{ 'cockpit.batchOps.selection.overlap' | translate }}</span>
+      <span *ngIf="queryCheck.kind === 'failed'">{{ 'cockpit.batchOps.confirm.countCheckFailed' | translate }}</span>
     </div>
 
     <div class="step-footer">
@@ -1393,7 +1426,9 @@
       <button *ngIf="mode === 'instances'" type="button" class="btn-danger" (click)="execute()">
         {{ confirmInstancesBtnKey | translate: { count: selectedCount.toString() } }}
       </button>
-      <button *ngIf="mode === 'query'" type="button" class="btn-danger" (click)="execute()">
+      <button *ngIf="mode === 'query'" type="button" class="btn-danger" data-testid="batch-execute-query"
+              [disabled]="checkingQueryCount || queryExecutionBlocked" (click)="execute()">
+        <fa-icon *ngIf="checkingQueryCount" [icon]="faSpinner" [animation]="'spin'"></fa-icon>
         {{ confirmQueryBtnKey | translate }}
       </button>
     </div>
@@ -1426,9 +1461,20 @@
         <span *ngIf="batchErrorNoJobs">{{ 'cockpit.batchOps.setRetriesJobs.noJobs' | translate }}</span>
       </div>
 
-      <p *ngIf="batchId" class="page-note">
-        {{ 'cockpit.batchOps.results.batchId' | translate: { id: batchId } }}
+      <p *ngIf="batchIds.length === 1 && !batchPartialFailure" class="page-note">
+        {{ 'cockpit.batchOps.results.batchId' | translate: { id: batchIds[0] } }}
       </p>
+      <div *ngIf="batchIds.length > 1 && !batchPartialFailure" class="page-note" data-testid="batch-results-ids">
+        {{ 'cockpit.batchOps.results.batchIds' | translate: { count: batchIds.length.toString() } }}
+        <ul class="batch-id-list"><li *ngFor="let id of batchIds">{{ id }}</li></ul>
+      </div>
+      <div *ngIf="batchPartialFailure" class="danger-warning" role="alert" data-testid="batch-results-partial">
+        <fa-icon [icon]="faExclamationTriangle"></fa-icon>
+        <div>
+          {{ 'cockpit.batchOps.results.partialFailure' | translate: { count: batchIds.length.toString() } }}
+          <ul class="batch-id-list"><li *ngFor="let id of batchIds">{{ id }}</li></ul>
+        </div>
+      </div>
 
     </ng-container>
 

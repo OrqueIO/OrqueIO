@@ -414,6 +414,20 @@ export class ProcessInstanceService {
     );
   }
 
+  countHistoricProcessInstances(body: Record<string, unknown>): Observable<number> {
+    const { sorting, ...countBody } = body;
+    return this.http.post<{ count: number }>(`${this.historyUrl}/process-instance/count`, countBody)
+      .pipe(map(res => res.count));
+  }
+
+  queryHistoricProcessInstanceIds(body: Record<string, unknown>, firstResult: number, maxResults: number): Observable<string[]> {
+    return this.http.post<Array<{ id: string }>>(
+      `${this.historyUrl}/process-instance`,
+      body,
+      { params: { firstResult: firstResult.toString(), maxResults: maxResults.toString() } }
+    ).pipe(map(instances => instances.map(i => i.id)));
+  }
+
   /**
    * @param query
    * @param firstResult
@@ -674,6 +688,19 @@ export class ProcessInstanceService {
       `${this.baseUrl}/process-instance/suspended-async`,
       payload
     );
+  }
+
+  /**
+   * Delete running instances selected by a historic query. /process-instance/delete ignores
+   * historicProcessInstanceQuery (it reads processInstanceIds and a runtime query only).
+   */
+  deleteInstancesHistoricQueryAsync(payload: {
+    deleteReason?: string;
+    skipCustomListeners: boolean;
+    skipIoMappings: boolean;
+    historicProcessInstanceQuery: Record<string, unknown>;
+  }): Observable<{ id: string }> {
+    return this.http.post<{ id: string }>(`${this.baseUrl}/process-instance/delete-historic-query-based`, payload);
   }
 
   deleteInstancesAsync(payload: {
