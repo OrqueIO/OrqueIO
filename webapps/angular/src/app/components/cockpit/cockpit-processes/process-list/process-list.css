@@ -1413,3 +1413,12 @@
 .pl-toolbar-btn.pl-migrate-btn:disabled {
   pointer-events: none;
 }
+
+/* Correlate (envelope): same wrapper as Migrate, so that the reason shows when the button is disabled */
+.pl-correlate-wrapper {
+  display: inline-flex;
+}
+
+.pl-toolbar-btn.pl-correlate-btn:disabled {
+  pointer-events: none;
+}

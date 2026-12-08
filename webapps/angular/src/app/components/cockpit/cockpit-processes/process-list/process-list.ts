@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, DestroyRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, ViewChild } from '@angular/core';
+import { Component, OnInit, OnDestroy, AfterViewChecked, DestroyRef, inject, ChangeDetectionStrategy, ChangeDetectorRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -48,7 +48,7 @@ import { BpmnViewerComponent, ActivityBadge, BpmnElement, CallActivityClickEvent
 import { ModifyTabComponent, ModifyOverlay } from '../modify-tab/modify-tab';
 import { MOVE_INSTANCES_DIALOG_SESSION_KEY, BATCH_OPS_MODIFY_SIGNAL_KEY, SEARCH_PRESELECTION_SESSION_KEY } from '../modify-tab/select-instances-dialog';
 import { CorrelateMessageModalComponent } from '../correlate-message-modal/correlate-message-modal';
-import { buildMessageNodeMap, extractMessageNames } from '../../../../utils/message-names.utils';
+import { buildMessageNodeMap, extractMessageNames, hasMessageWaitElement } from '../../../../utils/message-names.utils';
 import { MultiValueFilter } from '../../../../services/cockpit.service';
 import { PermissionService } from '../../../../services/permission.service';
 import { RESOURCE_TYPE } from '../../../../models/admin/authorization.model';
@@ -77,6 +77,12 @@ interface FilterState {
   variables: VariableFilter[];
 }
 
+/** Keys of an instance query without any filter (only the scope and the sorting). */
+const UNFILTERED_QUERY_KEYS = ['sorting', 'processDefinitionKey', 'processDefinitionId'];
+
+/** What the page already knows, for the Correlate button: 'unknown' = not known (load failed), the engine judges. */
+type CorrelateCheck = 'none' | 'some' | 'checking' | 'unknown';
+
 @Component({
   selector: 'app-process-list',
   standalone: true,
@@ -95,7 +101,7 @@ interface FilterState {
   styleUrls: ['./process-list.css'],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class ProcessListComponent implements OnInit, OnDestroy {
+export class ProcessListComponent implements OnInit, OnDestroy, AfterViewChecked {
   private destroyRef = inject(DestroyRef);
   private navMenuService = inject(NavMenuService);
   private cockpitService = inject(CockpitService);
@@ -227,6 +233,18 @@ export class ProcessListComponent implements OnInit, OnDestroy {
   showCorrelateModal = false;
   messageSuggestions: string[] = [];
   correlateInitialMessageName: string | null = null;
+  // Correlate entry point: no request of its own, only what the page already loads.
+  // Definition of the requested / loaded diagram (null while loading), and of a diagram that could not be loaded
+  private diagramRequestedDefinitionId: string | null = null;
+  private diagramDefinitionId: string | null = null;
+  private diagramFailedDefinitionId: string | null = null;
+  // Message detection on the rendered diagram of that definition
+  private diagramMessageCheck: { definitionId: string; hasMessageWait: boolean } | null = null;
+  // Definition whose activity statistics were requested last, and the one whose statistics could not be loaded
+  private activityStatisticsRequestedDefinitionId: string | null = null;
+  private activityStatisticsFailedDefinitionId: string | null = null;
+  // Scope ('all' or a definition id) of the table count when it was loaded without any filter, else null
+  private unfilteredCountScope: string | null = null;
 
   ngOnInit(): void {
     this.navMenuService.setMenuItems(COCKPIT_MENU_ITEMS, COCKPIT_MORE_MENU_ITEMS);
@@ -464,17 +482,26 @@ export class ProcessListComponent implements OnInit, OnDestroy {
 
   loadBpmnDiagram(definitionId: string): void {
     this.loadingDiagram = true;
+    this.diagramRequestedDefinitionId = definitionId;
+    this.diagramDefinitionId = null;
+    this.diagramFailedDefinitionId = null;
     this.cdr.markForCheck();
 
     this.cockpitService.getBpmn20Xml(definitionId)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (response) => {
+          // A diagram requested before the last version change must not replace the current one
+          if (this.diagramRequestedDefinitionId !== definitionId) return;
           this.bpmnXml = response?.bpmn20Xml || null;
+          this.diagramDefinitionId = definitionId;
+          if (!this.bpmnXml) this.diagramFailedDefinitionId = definitionId;
           this.loadingDiagram = false;
           this.cdr.markForCheck();
         },
         error: () => {
+          if (this.diagramRequestedDefinitionId !== definitionId) return;
+          this.diagramFailedDefinitionId = definitionId;
           this.loadingDiagram = false;
           this.cdr.markForCheck();
         }
@@ -482,12 +509,24 @@ export class ProcessListComponent implements OnInit, OnDestroy {
   }
 
   loadActivityStatistics(definitionId: string): void {
-    this.cockpitService.getActivityStatistics(definitionId, true)
+    this.activityStatisticsRequestedDefinitionId = definitionId;
+    this.cockpitService.getActivityStatisticsOrError(definitionId, true)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (stats) => {
+          // Statistics requested before the last version change must not replace the current ones
+          if (this.activityStatisticsRequestedDefinitionId !== definitionId) return;
           this.activityStatistics = stats;
           this.activityStatisticsDefinitionId = definitionId;
+          if (this.activityStatisticsFailedDefinitionId === definitionId) this.activityStatisticsFailedDefinitionId = null;
+          this.cdr.markForCheck();
+        },
+        error: () => {
+          if (this.activityStatisticsRequestedDefinitionId !== definitionId) return;
+          // As before for the badges and Migrate (an empty list); Correlate knows the count is missing
+          this.activityStatistics = [];
+          this.activityStatisticsDefinitionId = definitionId;
+          this.activityStatisticsFailedDefinitionId = definitionId;
           this.cdr.markForCheck();
         }
       });
@@ -517,6 +556,9 @@ export class ProcessListComponent implements OnInit, OnDestroy {
     this.cdr.markForCheck();
 
     const queryBody = this.buildQueryBody();
+    // Without any filter, the table count is every instance of the scope (finished ones included)
+    const countScope = Object.keys(queryBody).every(k => UNFILTERED_QUERY_KEYS.includes(k)) ? this.selectedVersion : null;
+    this.unfilteredCountScope = null;
 
     if (this.filterErrors.length > 0) {
       this.loading = false;
@@ -542,6 +584,7 @@ export class ProcessListComponent implements OnInit, OnDestroy {
         next: ({ count, instances, incidents }) => {
           if (requestedForKey !== this.processDefinitionKey) return;
           this.totalCount = count;
+          this.unfilteredCountScope = countScope;
           // Associate incidents with process instances
           this.processInstances = instances.map(instance => {
             const instanceIncidents = incidents.filter(inc => inc.processInstanceId === instance.id);
@@ -1271,8 +1314,13 @@ export class ProcessListComponent implements OnInit, OnDestroy {
     const elements = this.bpmnViewer?.getAllElements() ?? [];
     const nodeMap = buildMessageNodeMap(elements);
     this.messageSuggestions = extractMessageNames(elements);
+    if (this.diagramDefinitionId) {
+      this.diagramMessageCheck = { definitionId: this.diagramDefinitionId, hasMessageWait: hasMessageWaitElement(elements) };
+    }
     if (nodeMap.size > 0) {
       this.bpmnViewer?.addCorrelateOverlays(nodeMap, (name) => {
+        // The envelopes follow the Correlate button (also checked by the viewer, which shows them disabled)
+        if (this.correlateDisabled) return;
         this.correlateInitialMessageName = name;
         this.showCorrelateModal = true;
         this.cdr.markForCheck();
@@ -1281,7 +1329,33 @@ export class ProcessListComponent implements OnInit, OnDestroy {
     this.cdr.markForCheck();
   }
 
+  /** After each check: the diagram envelopes take the state of the Correlate button (see syncCorrelateOverlays). */
+  ngAfterViewChecked(): void {
+    this.syncCorrelateOverlays();
+  }
+
+  // Last state handed to the viewer (a new viewer is created for every diagram)
+  private correlateOverlaysSynced: { viewer: BpmnViewerComponent; reason: string | null } | null = null;
+
+  /** Disabled button: disabled envelopes with the same tooltip; enabled button: envelopes unchanged. */
+  private syncCorrelateOverlays(): void {
+    const viewer = this.bpmnViewer;
+    if (!viewer) return;
+    const reason = this.correlateDisabled ? this.correlateButtonTooltip : null;
+    const synced = this.correlateOverlaysSynced;
+    if (synced?.viewer === viewer && synced.reason === reason) return;
+    this.correlateOverlaysSynced = { viewer, reason };
+    viewer.setCorrelateOverlaysDisabled(reason);
+  }
+
+  /** The diagram could not be rendered: its message elements are not known, Correlate is not blocked by it. */
+  onBpmnViewerError(): void {
+    if (this.diagramDefinitionId) this.diagramFailedDefinitionId = this.diagramDefinitionId;
+    this.cdr.markForCheck();
+  }
+
   openCorrelateMessage(): void {
+    if (this.correlateDisabled) return;
     this.correlateInitialMessageName = null;
     this.showCorrelateModal = true;
     this.cdr.markForCheck();
@@ -1291,11 +1365,7 @@ export class ProcessListComponent implements OnInit, OnDestroy {
     this.showCorrelateModal = false;
     if (!this.processDefinition) return;
 
-    const criterion: MultiValueFilter = {
-      field: 'processDefinition',
-      values: [this.processDefinitionKey],
-      processDefinitionIds: [this.processDefinition.id]
-    };
+    const criterion = this.correlateScopeCriterion();
 
     const state = {
       operationId: 'correlate',
@@ -1311,6 +1381,83 @@ export class ProcessListComponent implements OnInit, OnDestroy {
 
     sessionStorage.setItem('batchOpsWizardState', JSON.stringify(state));
     this.router.navigate(['/cockpit/batch/operations']);
+  }
+
+  /**
+   * Scope of the correlation batch = the version shown by the selector: that version only, or every version
+   * of the key for "All versions" (not the definition loaded with the page).
+   */
+  private correlateScopeCriterion(): MultiValueFilter {
+    const criterion: MultiValueFilter = { field: 'processDefinition', values: [this.processDefinitionKey] };
+    if (this.selectedVersion !== 'all') {
+      criterion.processDefinitionIds = [this.selectedVersion];
+    }
+    return criterion;
+  }
+
+  /**
+   * Running instances in the chosen scope, from what the page already loaded:
+   * a version: the activity statistics of the diagram; "All versions": the table count, only when no filter is
+   * set and it is zero (no instance at all). Any other count of "All versions" may include finished instances.
+   */
+  private get correlateRunningCheck(): CorrelateCheck {
+    if (this.selectedVersion === 'all') {
+      if (this.unfilteredCountScope === 'all') return this.totalCount === 0 ? 'none' : 'some';
+      return this.loading ? 'checking' : 'unknown';
+    }
+    const def = this.selectedVersionDefinition;
+    if (!def) return 'checking';
+    if (this.activityStatisticsDefinitionId === def.id && this.activityStatisticsFailedDefinitionId === def.id) return 'unknown';
+    const running = this.selectedVersionRunningCount;
+    if (running === null) return 'checking';
+    return running === 0 ? 'none' : 'some';
+  }
+
+  /** Message elements of the diagram of the chosen version (never asked for "All versions"). */
+  private get correlateDiagramCheck(): CorrelateCheck {
+    const id = this.selectedVersion;
+    if (this.diagramFailedDefinitionId === id) return 'unknown';
+    if (this.loadingDiagram || this.diagramDefinitionId !== id) return 'checking';
+    if (this.diagramMessageCheck?.definitionId === id) return this.diagramMessageCheck.hasMessageWait ? 'some' : 'none';
+    // The diagram is hidden (table maximized), so it is not rendered: not known
+    return this.tableMaximized ? 'unknown' : 'checking';
+  }
+
+  /**
+   * i18n key explaining why Correlate is disabled, or null when it is enabled.
+   * Priority: no running instance, then no message element; a failed load never disables it.
+   */
+  get correlateDisabledReason(): string | null {
+    const running = this.correlateRunningCheck;
+    if (running === 'none') return 'cockpit.correlateMessage.noRunningInstances';
+    if (running === 'checking') return 'cockpit.correlateMessage.checking';
+    // "All versions": only the displayed diagram is known, it never disables the button
+    if (this.selectedVersion === 'all') return null;
+    const diagram = this.correlateDiagramCheck;
+    if (diagram === 'none') return 'cockpit.correlateMessage.noMessageElement';
+    if (diagram === 'checking') return 'cockpit.correlateMessage.checking';
+    return null;
+  }
+
+  get correlateDisabled(): boolean {
+    return this.correlateDisabledReason !== null;
+  }
+
+  /** The reason when disabled, else the scope of the batch. */
+  get correlateButtonTooltip(): string {
+    const reason = this.correlateDisabledReason;
+    return reason ? this.translateService.instant(reason) : this.correlateScopeTooltip;
+  }
+
+  /** Tooltip of the enabled button: the scope of the batch (selected version, or all versions). */
+  get correlateScopeTooltip(): string {
+    if (this.selectedVersion === 'all') {
+      return this.translateService.instant('cockpit.correlateMessage.scopeAllVersions');
+    }
+    const version = this.selectedVersionDefinition?.version;
+    return version === undefined
+      ? this.translateService.instant('cockpit.batchOps.correlate.label')
+      : this.translateService.instant('cockpit.correlateMessage.scopeVersion', { version: String(version) });
   }
 
   // ==================== Migration entry point ====================
