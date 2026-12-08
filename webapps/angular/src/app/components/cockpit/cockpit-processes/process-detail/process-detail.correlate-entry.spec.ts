@@ -5,7 +5,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter, ActivatedRoute, Router } from '@angular/router';
 import { Observable, of, Subject, throwError } from 'rxjs';
-import { ProcessDetailComponent } from './process-detail';
+import { ProcessDetailComponent, MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS } from './process-detail';
 import { CockpitService, EventSubscription, ProcessDefinition, ProcessInstanceDetail } from '../../../../services/cockpit.service';
 import { NavMenuService } from '../../../../services/nav-menu.service';
 import { PermissionService } from '../../../../services/permission.service';
@@ -124,11 +124,20 @@ describe('ProcessDetailComponent - Correlate message entry point', () => {
   const refresh = (): void => { fixture.componentRef.changeDetectorRef.markForCheck(); fixture.detectChanges(); };
   const batchChecks = (): unknown[][] => checkAuthorization.mock.calls.filter((c: unknown[]) => c[1] === RESOURCE_TYPE.BATCH);
 
+  // As in the process view: the wrapper carries the tooltip (also shown when the button is disabled)
+  const wrapper = (): HTMLElement => button().parentElement as HTMLElement;
+
   function expectDisabled(tooltip: string): void {
     expect(button()).not.toBeNull();
     expect(button().disabled).toBe(true);
     expect(button().getAttribute('aria-disabled')).toBe('true');
     expect(button().getAttribute('title')).toBe(tooltip);
+    // the disabled button cannot take the focus: the wrapper does, named by the reason
+    expect(wrapper().classList.contains('pl-correlate-wrapper')).toBe(true);
+    expect(wrapper().getAttribute('title')).toBe(tooltip);
+    expect(wrapper().getAttribute('tabindex')).toBe('0');
+    expect(wrapper().getAttribute('role')).toBe('group');
+    expect(wrapper().getAttribute('aria-label')).toBe(tooltip);
   }
 
   function expectEnabled(tooltip: string): void {
@@ -136,6 +145,11 @@ describe('ProcessDetailComponent - Correlate message entry point', () => {
     expect(button().disabled).toBe(false);
     expect(button().getAttribute('aria-disabled')).toBeNull();
     expect(button().getAttribute('title')).toBe(tooltip);
+    expect(wrapper().classList.contains('pl-correlate-wrapper')).toBe(true);
+    expect(wrapper().getAttribute('title')).toBe(tooltip);
+    expect(wrapper().getAttribute('tabindex')).toBeNull();
+    expect(wrapper().getAttribute('role')).toBeNull();
+    expect(wrapper().getAttribute('aria-label')).toBeNull();
   }
 
   beforeEach(async () => {
@@ -218,6 +232,39 @@ describe('ProcessDetailComponent - Correlate message entry point', () => {
       expectEnabled(TIP.plain);
     });
 
+    describe(`ACTIVE, no answer within ${MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS} ms`, () => {
+      beforeEach(() => { vi.useFakeTimers(); });
+      afterEach(() => { vi.useRealTimers(); });
+
+      it('treated as a failed request: enabled, "Correlate message" (the engine stays the judge)', () => {
+        setup({ subscriptions: 'pending' });
+        vi.advanceTimersByTime(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS - 1);
+        refresh();
+        expectDisabled(TIP.loading);
+        vi.advanceTimersByTime(1);
+        refresh();
+        expectEnabled(TIP.plain);
+        expect(component.messageSubscriptions).toBeNull();
+      });
+
+      it('envelopes on every message element of the diagram, as for a failed request', () => {
+        setup({ subscriptions: 'pending' });
+        component.onBpmnViewerReady();
+        vi.advanceTimersByTime(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS);
+        const nodes = [...viewer.addCorrelateOverlays.mock.calls.at(-1)[0].entries()];
+        expect(nodes).toEqual([['Receive_1', 'invoiceReceived'], ['Catch_1', 'paymentReceived']]);
+      });
+
+      it('an answer arriving after the delay is ignored', () => {
+        setup({ subscriptions: 'pending' });
+        vi.advanceTimersByTime(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS);
+        subscriptions$.next([]);
+        subscriptions$.complete();
+        refresh();
+        expectEnabled(TIP.plain);
+      });
+    });
+
     it('ACTIVE, one subscription: enabled, "Correlate message. Waiting for: <name>"', () => {
       setup({ subscriptions: [sub('invoiceReceived', 'Receive_1')] });
       expectEnabled('Correlate message. Waiting for: invoiceReceived');
@@ -244,9 +291,9 @@ describe('ProcessDetailComponent - Correlate message entry point', () => {
 
     it('stays at the same place, first in the action bar, right before Migrate', () => {
       setup({ subscriptions: [] });
-      const bar = button().parentElement!;
-      expect(bar.firstElementChild).toBe(button());
-      expect(button().nextElementSibling?.getAttribute('data-testid')).toBe('instance-migrate-btn');
+      const bar = button().closest('.toolbar-actions')!;
+      expect(bar.firstElementChild).toBe(wrapper());
+      expect(wrapper().nextElementSibling?.querySelector('button')?.getAttribute('data-testid')).toBe('instance-migrate-btn');
     });
   });
 
@@ -432,7 +479,8 @@ describe('ProcessDetailComponent - Correlate message entry point', () => {
   describe('diagram envelopes', () => {
     function viewerReady(): void {
       component.onBpmnViewerReady();
-      vi.runAllTimers();
+      // only the viewer's own setTimeout: the delay of the subscription request must not elapse
+      vi.advanceTimersByTime(0);
     }
     const lastNodes = (): [string, string][] => [...viewer.addCorrelateOverlays.mock.calls.at(-1)[0].entries()];
 

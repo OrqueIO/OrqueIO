@@ -81,6 +81,9 @@ export const MAX_AWAITED_NAMES_IN_TOOLTIP = 3;
 /** Active called instances whose message subscriptions are checked for a parent that waits for nothing. */
 export const MAX_CALLED_INSTANCES_CHECKED = 5;
 
+/** Longest wait for the message subscriptions; beyond it, treated as a failed request (the engine judges). */
+export const MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS = 3000;
+
 function distinctMessageNames(subscriptions: EventSubscription[]): string[] {
   return [...new Set(subscriptions.map(s => s.eventName).filter((name): name is string => !!name))];
 }
@@ -1446,6 +1449,7 @@ getTasklistUrl(task: UserTask): string {
 
     this.cockpitService.getProcessInstanceMessageSubscriptions(instanceId)
       .pipe(
+        timeout(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS),
         catchError(() => of(null)),
         takeUntilDestroyed(this.destroyRef)
       )
@@ -1633,7 +1637,7 @@ getTasklistUrl(task: UserTask): string {
       maxResults: 50
     })
       .pipe(
-        timeout(3000),
+        timeout(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS),
         map(subscriptions => subscriptions.length > 0 ? subscriptions[0].eventName : name),
         catchError(() => of(name)),
         takeUntilDestroyed(this.destroyRef)
