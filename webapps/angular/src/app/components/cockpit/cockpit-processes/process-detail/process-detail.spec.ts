@@ -118,6 +118,7 @@ describe('ProcessDetailComponent', () => {
       getExternalTasksByProcessInstance: vi.fn().mockReturnValue(of([])),
       getCalledProcessInstances: vi.fn().mockReturnValue(of([])),
       getCallActivityMapping: vi.fn().mockReturnValue(of(new Map<string, string[]>())),
+      getProcessInstanceMessageSubscriptions: vi.fn().mockReturnValue(of([])),
       suspendProcessInstance: vi.fn().mockReturnValue(of(undefined)),
       resumeProcessInstance: vi.fn().mockReturnValue(of(undefined)),
       cancelProcessInstance: vi.fn().mockReturnValue(of(undefined)),

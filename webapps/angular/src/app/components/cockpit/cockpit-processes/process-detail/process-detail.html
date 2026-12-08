@@ -49,67 +49,74 @@
 
     <!-- Right: Actions -->
     <div class="toolbar-section toolbar-actions-section">
-      <div class="toolbar-actions" *ngIf="isProcessRunning()">
-        <!-- Correlate Message -->
+      <div class="toolbar-actions" *ngIf="isProcessRunning() || isProcessEnded()">
+        <!-- Correlate Message: enabled only for an active instance waiting for a message (see correlateDisabledReason) -->
         <button class="toolbar-btn toolbar-btn--info"
+                data-testid="instance-correlate-btn"
+                [disabled]="correlateDisabled"
+                [attr.aria-disabled]="correlateDisabled ? 'true' : null"
                 (click)="openCorrelateMessage()"
-                [title]="'cockpit.batchOps.correlate.label' | translate"
+                [title]="correlateMessageTooltip"
                 [attr.aria-label]="'cockpit.correlateMessage.ariaLabel' | translate">
           <fa-icon [icon]="faEnvelope"></fa-icon>
         </button>
 
-        <!-- Migrate Instance -->
+        <!-- Migrate Instance (disabled for a completed or deleted instance, while MIGRATE_INSTANCE is checked, or without it) -->
         <button class="toolbar-btn toolbar-btn--info"
-                *ngIf="showMigrateInstance"
+                *ngIf="showMigrateButton"
                 data-testid="instance-migrate-btn"
-                [disabled]="migrateInstanceDenied"
+                [disabled]="migrateInstanceDisabled"
+                [attr.aria-disabled]="migrateInstanceDisabled ? 'true' : null"
                 (click)="openMigrationWizard()"
                 [title]="migrateInstanceTooltip"
                 [attr.aria-label]="'cockpit.processDetail.migrateEntry.ariaLabel' | translate">
           <fa-icon [icon]="faExchangeAlt"></fa-icon>
         </button>
 
-        <!-- Cancel Instance -->
-        <button class="toolbar-btn danger"
-                (click)="showCancelDialog = true"
-                [disabled]="actionInProgress"
-                [title]="'cockpit.processDetail.actions.cancel' | translate">
-          <fa-icon [icon]="faTimes"></fa-icon>
-        </button>
+        <!-- The other actions only apply to a running instance -->
+        <ng-container *ngIf="isProcessRunning()">
+          <!-- Cancel Instance -->
+          <button class="toolbar-btn danger"
+                  (click)="showCancelDialog = true"
+                  [disabled]="actionInProgress"
+                  [title]="'cockpit.processDetail.actions.cancel' | translate">
+            <fa-icon [icon]="faTimes"></fa-icon>
+          </button>
 
-        <!-- Suspend/Resume Instance -->
-        <button class="toolbar-btn warning"
-                *ngIf="processInstance.state === 'ACTIVE'"
-                (click)="showSuspendDialog = true"
-                [disabled]="actionInProgress"
-                [title]="'cockpit.processDetail.actions.suspend' | translate">
-          <fa-icon [icon]="faPause"></fa-icon>
-        </button>
-        <button class="toolbar-btn success"
-                *ngIf="processInstance.state === 'SUSPENDED'"
-                (click)="resumeInstance()"
-                [disabled]="actionInProgress"
-                [title]="'cockpit.processDetail.actions.resume' | translate">
-          <fa-icon [icon]="faPlay"></fa-icon>
-        </button>
+          <!-- Suspend/Resume Instance -->
+          <button class="toolbar-btn warning"
+                  *ngIf="processInstance.state === 'ACTIVE'"
+                  (click)="showSuspendDialog = true"
+                  [disabled]="actionInProgress"
+                  [title]="'cockpit.processDetail.actions.suspend' | translate">
+            <fa-icon [icon]="faPause"></fa-icon>
+          </button>
+          <button class="toolbar-btn success"
+                  *ngIf="processInstance.state === 'SUSPENDED'"
+                  (click)="resumeInstance()"
+                  [disabled]="actionInProgress"
+                  [title]="'cockpit.processDetail.actions.resume' | translate">
+            <fa-icon [icon]="faPlay"></fa-icon>
+          </button>
 
-        <!-- Add Variable -->
-        <button class="toolbar-btn"
-                (click)="startAddVariable()"
-                [disabled]="actionInProgress"
-                [title]="'cockpit.processDetail.actions.addVariable' | translate">
-          <fa-icon [icon]="faPlus"></fa-icon>
-        </button>
+          <!-- Add Variable -->
+          <button class="toolbar-btn"
+                  (click)="startAddVariable()"
+                  [disabled]="actionInProgress"
+                  [title]="'cockpit.processDetail.actions.addVariable' | translate">
+            <fa-icon [icon]="faPlus"></fa-icon>
+          </button>
 
-        <!-- Retry Failed Jobs -->
-        <button class="toolbar-btn warning has-badge"
-                *ngIf="hasFailedJobs()"
-                (click)="retryAllJobs()"
-                [disabled]="actionInProgress"
-                [title]="'cockpit.processDetail.actions.retryJobs' | translate">
-          <fa-icon [icon]="faRedo"></fa-icon>
-          <span class="badge">{{ getFailedJobsCount() }}</span>
-        </button>
+          <!-- Retry Failed Jobs -->
+          <button class="toolbar-btn warning has-badge"
+                  *ngIf="hasFailedJobs()"
+                  (click)="retryAllJobs()"
+                  [disabled]="actionInProgress"
+                  [title]="'cockpit.processDetail.actions.retryJobs' | translate">
+            <fa-icon [icon]="faRedo"></fa-icon>
+            <span class="badge">{{ getFailedJobsCount() }}</span>
+          </button>
+        </ng-container>
       </div>
     </div>
   </div>
@@ -159,8 +166,8 @@
               </span>
               <!-- Same behaviour as the action bar icon: navigation, disabled state and tooltip -->
               <a href="" class="migrate-link" data-testid="instance-migrate-link"
-                 [class.migrate-link--disabled]="migrateInstanceDenied"
-                 [attr.aria-disabled]="migrateInstanceDenied ? 'true' : null"
+                 [class.migrate-link--disabled]="migrateInstanceDisabled"
+                 [attr.aria-disabled]="migrateInstanceDisabled ? 'true' : null"
                  [attr.title]="migrateInstanceTooltip"
                  (click)="$event.preventDefault(); openMigrationWizard()">
                 <fa-icon [icon]="faExchangeAlt" class="migrate-link-icon"></fa-icon>
@@ -926,8 +933,8 @@
   <app-correlate-message-modal
     *ngIf="showCorrelateModal"
     [messageName]="correlateInitialMessageName"
-    [suggestions]="messageSuggestions"
-    [suggestionsEnabled]="correlateInitialMessageName === null"
+    [suggestions]="correlateSuggestions"
+    [suggestionsEnabled]="correlateSuggestionsEnabled"
     (confirm)="onCorrelateOpenBatchOp($event)"
     (cancel)="showCorrelateModal = false"
   ></app-correlate-message-modal>

@@ -52,7 +52,9 @@ describe('ProcessDetailComponent - Migrate entry point', () => {
     cockpitService.getProcessInstance.mockReturnValue(of(instanceOf(options.definition, options.state ?? 'ACTIVE')));
     cockpitService.getProcessDefinition.mockReturnValue(of(options.definition));
     cockpitService.getProcessDefinitionVersions.mockReturnValue(of(options.versions));
-    checkAuthorization.mockReturnValue(of(options.allowed === undefined ? true : options.allowed));
+    // `allowed` is the MIGRATE_INSTANCE answer; the batch permissions of Correlate are granted
+    checkAuthorization.mockImplementation((permission: string) =>
+      of(permission === 'MIGRATE_INSTANCE' ? (options.allowed === undefined ? true : options.allowed) : true));
     fixture.detectChanges();
     routeParams$.next({ id: 'pi-1' });
     fixture.detectChanges();
@@ -81,6 +83,9 @@ describe('ProcessDetailComponent - Migrate entry point', () => {
       getExternalTasksByProcessInstance: vi.fn().mockReturnValue(of([])),
       getCalledProcessInstances: vi.fn().mockReturnValue(of([])),
       getCallActivityMapping: vi.fn().mockReturnValue(of(new Map<string, string[]>())),
+      getProcessInstanceMessageSubscriptions: vi.fn().mockReturnValue(of([
+        { id: 's1', eventType: 'message', eventName: 'invoiceReceived', executionId: 'pi-1', processInstanceId: 'pi-1', activityId: 'Receive_1', createdDate: '' }
+      ])),
     };
 
     await TestBed.configureTestingModule({
@@ -162,11 +167,69 @@ describe('ProcessDetailComponent - Migrate entry point', () => {
         .toBe('Migrate this instance to another version\nCurrently on v1 · latest is v3');
     });
 
-    it('without the entry point, the field shows the version only, without the row layout', () => {
-      setup({ definition: v1, versions: [v2, v1], state: 'COMPLETED' });
+    it('without the entry point (permission check pending), the field shows the version only, without the row layout', () => {
+      cockpitService.getProcessInstance.mockReturnValue(of(instanceOf(v1, 'ACTIVE')));
+      cockpitService.getProcessDefinition.mockReturnValue(of(v1));
+      cockpitService.getProcessDefinitionVersions.mockReturnValue(of([v2, v1]));
+      checkAuthorization.mockReturnValue(new Subject<boolean>());
+      fixture.detectChanges();
+      routeParams$.next({ id: 'pi-1' });
+      fixture.detectChanges();
       expect(field().classList.contains('definition-version--migrate')).toBe(false);
       expect(field().children.length).toBe(1);
       expect(field().textContent!.trim()).toBe('1');
+    });
+  });
+
+  describe('while MIGRATE_INSTANCE is being checked', () => {
+    let check$: Subject<boolean | null>;
+
+    function openPending(state = 'ACTIVE'): void {
+      check$ = new Subject<boolean | null>();
+      cockpitService.getProcessInstance.mockReturnValue(of(instanceOf(v1, state)));
+      cockpitService.getProcessDefinition.mockReturnValue(of(v1));
+      cockpitService.getProcessDefinitionVersions.mockReturnValue(of([v3, v2, v1]));
+      checkAuthorization.mockImplementation((permission: string) => permission === 'MIGRATE_INSTANCE' ? check$ : of(true));
+      fixture.detectChanges();
+      routeParams$.next({ id: 'pi-1' });
+      fixture.detectChanges();
+    }
+
+    it('shows the action bar button disabled with "Checking permissions…", at its place (2nd, after Correlate)', () => {
+      openPending();
+      const button = query('instance-migrate-btn') as HTMLButtonElement;
+      expect(button).not.toBeNull();
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(button.getAttribute('title')).toBe('Checking permissions…');
+      expect(Array.from(button.parentElement!.children).indexOf(button)).toBe(1);
+      expect(button.previousElementSibling?.getAttribute('data-testid')).toBe('instance-correlate-btn');
+    });
+
+    it('a click does nothing while checking', () => {
+      openPending();
+      (query('instance-migrate-btn') as HTMLButtonElement).click();
+      fixture.componentInstance.openMigrationWizard();
+      expect(router.navigate).not.toHaveBeenCalled();
+    });
+
+    it('the bar keeps its shape: same buttons before and after the answer, then enabled with the usual tooltip', () => {
+      openPending();
+      const before = Array.from(query('instance-migrate-btn')!.parentElement!.children).map(b => b.getAttribute('data-testid') ?? b.getAttribute('title'));
+      check$.next(true);
+      check$.complete();
+      fixture.detectChanges();
+      const button = query('instance-migrate-btn') as HTMLButtonElement;
+      const after = Array.from(button.parentElement!.children).map(b => b.getAttribute('data-testid') ?? b.getAttribute('title'));
+      expect(after).toEqual(before);
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute('title')).toBe('Migrate this instance to another version\nCurrently on v1 · latest is v3');
+    });
+
+    it('also for a suspended instance', () => {
+      openPending('SUSPENDED');
+      expect((query('instance-migrate-btn') as HTMLButtonElement).disabled).toBe(true);
+      expect(query('instance-migrate-btn')!.getAttribute('title')).toBe('Checking permissions…');
     });
   });
 
@@ -175,13 +238,125 @@ describe('ProcessDetailComponent - Migrate entry point', () => {
     expect(query('instance-migrate-btn')).not.toBeNull();
   });
 
-  it('hides everything for a completed instance (and does not check permissions or versions)', () => {
-    setup({ definition: v1, versions: [v2, v1], state: 'COMPLETED' });
-    expect(query('instance-migrate-btn')).toBeNull();
-    expect(query('instance-migrate-link')).toBeNull();
-    expect(query('instance-latest-badge')).toBeNull();
-    expect(checkAuthorization).not.toHaveBeenCalled();
-    expect(cockpitService.getProcessDefinitionVersions).not.toHaveBeenCalled();
+  describe('completed or deleted instance (COMPLETED, EXTERNALLY_TERMINATED, INTERNALLY_TERMINATED)', () => {
+    const notRunningMigrate = 'Only running instances can be migrated.';
+    const notRunningCorrelate = 'Only running instances can receive messages.';
+    const correlate = () => query('instance-correlate-btn') as HTMLButtonElement;
+    const migrate = () => query('instance-migrate-btn') as HTMLButtonElement;
+    const actionTitles = () => Array.from(correlate().parentElement!.querySelectorAll('button')).map(b => b.getAttribute('title'));
+
+    for (const state of ['COMPLETED', 'EXTERNALLY_TERMINATED', 'INTERNALLY_TERMINATED']) {
+      describe(state, () => {
+        it('shows Correlate then Migrate, at the same place and in the same order, both disabled', () => {
+          setup({ definition: v1, versions: [v2, v1], state });
+          expect(Array.from(correlate().parentElement!.children)).toEqual([correlate(), migrate()]);
+          expect(correlate().disabled).toBe(true);
+          expect(correlate().getAttribute('aria-disabled')).toBe('true');
+          expect(migrate().disabled).toBe(true);
+          expect(migrate().getAttribute('aria-disabled')).toBe('true');
+          // same disabled style as Migrate without MIGRATE_INSTANCE (the .toolbar-btn:disabled rule)
+          expect(correlate().className).toBe(migrate().className);
+          expect(migrate().classList.contains('toolbar-btn--info')).toBe(true);
+        });
+
+        it('explains why in the tooltips, and keeps the accessible names', () => {
+          setup({ definition: v1, versions: [v2, v1], state });
+          expect(migrate().getAttribute('title')).toBe(notRunningMigrate);
+          expect(correlate().getAttribute('title')).toBe(notRunningCorrelate);
+          expect(migrate().getAttribute('aria-label')).toBe(en['cockpit.processDetail.migrateEntry.ariaLabel']);
+          expect(correlate().getAttribute('aria-label')).toBe(en['cockpit.correlateMessage.ariaLabel']);
+        });
+
+        it('shows the "⇄ Migrate" link of "Definition version" disabled, with the same tooltip and no badge', () => {
+          setup({ definition: v1, versions: [v2, v1], state });
+          const link = query('instance-migrate-link') as HTMLAnchorElement;
+          expect(link).not.toBeNull();
+          expect(link.getAttribute('aria-disabled')).toBe('true');
+          expect(link.classList.contains('migrate-link--disabled')).toBe(true);
+          expect(link.getAttribute('title')).toBe(notRunningMigrate);
+          expect(query('instance-latest-badge')).toBeNull();
+        });
+
+        it('keeps the other actions (Cancel, Suspend/Resume, Add variable, Retry) hidden, as before', () => {
+          setup({ definition: v1, versions: [v2, v1], state });
+          expect(actionTitles()).toEqual([notRunningCorrelate, notRunningMigrate]);
+        });
+
+        it('a click does nothing and sends no request (no permission check, no correlation)', () => {
+          setup({ definition: v1, versions: [v2, v1], state });
+          const http = TestBed.inject(HttpTestingController);
+          const component = fixture.componentInstance;
+          expect(http.match(() => true).length).toBe(0);
+
+          // the disabled buttons swallow the click; the handlers are also called directly (keyboard, script)
+          correlate().click();
+          migrate().click();
+          (query('instance-migrate-link') as HTMLAnchorElement).click();
+          component.openCorrelateMessage();
+          component.openMigrationWizard();
+          fixture.detectChanges();
+
+          expect(component.showCorrelateModal).toBe(false);
+          expect(fixture.nativeElement.querySelector('app-correlate-message-modal')).toBeNull();
+          expect(router.navigate).not.toHaveBeenCalled();
+          expect(checkAuthorization).not.toHaveBeenCalled();
+          expect(cockpitService.getProcessDefinitionVersions).not.toHaveBeenCalled();
+          expect(http.match(() => true).length).toBe(0);
+        });
+      });
+    }
+
+    it('ended instance AND no MIGRATE_INSTANCE: the "instance ended" tooltip wins', () => {
+      setup({ definition: v1, versions: [v2, v1], state: 'COMPLETED', allowed: false });
+      const component = fixture.componentInstance;
+      // even with a known "denied" answer, the ended state comes first
+      component.migrateInstancePermission = false;
+      fixture.componentRef.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      expect(component.migrateInstanceDenied).toBe(true);
+      expect(migrate().disabled).toBe(true);
+      expect(migrate().getAttribute('title')).toBe(notRunningMigrate);
+      expect(query('instance-migrate-link')!.getAttribute('title')).toBe(notRunningMigrate);
+    });
+  });
+
+  describe('running and suspended instances: Migrate and the other actions unchanged', () => {
+    const correlate = () => query('instance-correlate-btn') as HTMLButtonElement;
+    const actionTitles = () => Array.from(correlate().parentElement!.querySelectorAll('button')).map(b => b.getAttribute('title'));
+
+    it('running (waiting for a message): Correlate and Migrate enabled, followed by the other actions', () => {
+      setup({ definition: v1, versions: [v3, v2, v1] });
+      expect(correlate().disabled).toBe(false);
+      expect(correlate().getAttribute('aria-disabled')).toBeNull();
+      const button = query('instance-migrate-btn') as HTMLButtonElement;
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute('aria-disabled')).toBeNull();
+      expect(actionTitles()).toEqual([
+        'Correlate message. Waiting for: invoiceReceived',
+        'Migrate this instance to another version\nCurrently on v1 · latest is v3',
+        en['cockpit.processDetail.actions.cancel'],
+        en['cockpit.processDetail.actions.suspend'],
+        en['cockpit.processDetail.actions.addVariable'],
+      ]);
+    });
+
+    it('running: Correlate opens the modal', () => {
+      setup({ definition: v1, versions: [v2, v1] });
+      correlate().click();
+      fixture.detectChanges();
+      expect(fixture.componentInstance.showCorrelateModal).toBe(true);
+    });
+
+    it('suspended: Migrate enabled, Correlate disabled (the engine ignores suspended instances), Resume instead of Suspend', () => {
+      setup({ definition: v1, versions: [v2, v1], state: 'SUSPENDED' });
+      expect(correlate().disabled).toBe(true);
+      expect((query('instance-migrate-btn') as HTMLButtonElement).disabled).toBe(false);
+      expect(actionTitles().slice(2)).toEqual([
+        en['cockpit.processDetail.actions.cancel'],
+        en['cockpit.processDetail.actions.resume'],
+        en['cockpit.processDetail.actions.addVariable'],
+      ]);
+    });
   });
 
   describe('running instance of a single-version definition', () => {
@@ -226,7 +401,7 @@ describe('ProcessDetailComponent - Migrate entry point', () => {
       expect(link.getAttribute('title')).toBe(noPermission);
 
       expect(cockpitService.getProcessDefinitionVersions).toHaveBeenCalledTimes(1);
-      expect(checkAuthorization).toHaveBeenCalledTimes(1);
+      expect(checkAuthorization.mock.calls.filter((c: unknown[]) => c[0] === 'MIGRATE_INSTANCE').length).toBe(1);
     });
 
     it('the link does not navigate', () => {
@@ -262,7 +437,8 @@ describe('ProcessDetailComponent - Migrate entry point', () => {
       fixture.detectChanges();
       routeParams$.next({ id: 'pi-1' });
 
-      const requests = TestBed.inject(HttpTestingController).match(req => req.url.endsWith('/authorization/check'));
+      const requests = TestBed.inject(HttpTestingController).match(req =>
+        req.url.endsWith('/authorization/check') && req.params.get('permissionName') === 'MIGRATE_INSTANCE');
       expect(requests.length).toBe(1);
       expect(requests[0].request.params.get('permissionName')).toBe('MIGRATE_INSTANCE');
       expect(requests[0].request.params.get('resourceType')).toBe('6');

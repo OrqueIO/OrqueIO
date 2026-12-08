@@ -415,6 +415,24 @@ button.breadcrumb-parent-name {
   outline-offset: 2px;
 }
 
+/* Disabled envelope (process view, Correlate button disabled): same opacity as the disabled toolbar button,
+   no hover fill; it keeps the pointer so that its tooltip (the reason) shows */
+.bpmn-correlate-overlay--disabled:not(.bpmn-correlate-overlay--hidden) {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bpmn-correlate-overlay--disabled:hover {
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--color-info, #3b82f6);
+  border-color: var(--color-info, #3b82f6);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+.bpmn-correlate-overlay--disabled:focus-visible {
+  opacity: 0.4 !important;
+}
+
 .bpmn-call-activity-error {
   background-color: #fee2e2;
   border: 1px solid #ef4444;
