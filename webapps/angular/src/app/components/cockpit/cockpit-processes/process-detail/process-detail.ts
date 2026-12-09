@@ -75,6 +75,19 @@ import { TranslateService } from '../../../../i18n/translate.service';
 type TabType = 'variables' | 'llmCalls' | 'incidents' | 'calledInstances' | 'userTasks' | 'jobs' | 'externalTasks';
 type SidebarTab = 'info' | 'filter';
 
+/** Awaited message names listed in the Correlate tooltip before "+N". */
+export const MAX_AWAITED_NAMES_IN_TOOLTIP = 3;
+
+/** Active called instances whose message subscriptions are checked for a parent that waits for nothing. */
+export const MAX_CALLED_INSTANCES_CHECKED = 5;
+
+/** Longest wait for the message subscriptions; beyond it, treated as a failed request (the engine judges). */
+export const MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS = 3000;
+
+function distinctMessageNames(subscriptions: EventSubscription[]): string[] {
+  return [...new Set(subscriptions.map(s => s.eventName).filter((name): name is string => !!name))];
+}
+
 interface VariableEdit {
   name: string;
   type: string;
@@ -209,6 +222,16 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
   showCorrelateModal = false;
   messageSuggestions: string[] = [];
   correlateInitialMessageName: string | null = null;
+  // Suggestions in the modal: on from the action bar, off from a diagram envelope (name already known)
+  correlateSuggestionsEnabled = true;
+  // ACTIVE instances only: message subscriptions and batch permission
+  // (undefined while loading, null if the request or the check failed)
+  messageSubscriptions: EventSubscription[] | null | undefined = undefined;
+  correlatePermission: boolean | null | undefined = undefined;
+  // Parent waiting for nothing itself: the first active called instance that waits for a message
+  calledMessageWait: { instanceId: string; messageNames: string[] } | null = null;
+  private calledMessageWaitChecked = false;
+  private calledInstancesLoaded = false;
 
   // Computed property for Call Activities with instances
   get callActivityIdsWithInstances(): Set<string> {
@@ -388,6 +411,10 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
     // Reset navigation-specific state on every load
     this.superProcessInstance = null;
     this.calledInstances = [];
+    this.calledInstancesLoaded = false;
+    // The previous instance's subscriptions must not drive the called-instances check of the next one
+    this.messageSubscriptions = undefined;
+    this.calledMessageWait = null;
     this.callActivityMapping = new Map();
     this.filteredCallActivityId = null;
     // Keep bpmnXml, activityTree, activityStatistics in place during transition
@@ -416,6 +443,7 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
             this.loadProcessDefinition(instance.processDefinitionId);
           }
           this.loadMigrationEntry(instance);
+          this.loadCorrelateEntry(instance);
 
           // Load runtime activity tree for running processes
           if (instance?.state === 'ACTIVE' || instance?.state === 'SUSPENDED') {
@@ -616,6 +644,8 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (instances) => {
           this.calledInstances = instances;
+          this.calledInstancesLoaded = true;
+          this.checkCalledInstancesWaiting();
           this.cdr.markForCheck();
         }
       });
@@ -628,6 +658,7 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (mapping) => {
           this.callActivityMapping = mapping;
+          this.refreshCorrelateOverlays();
           this.cdr.markForCheck();
         }
       });
@@ -685,42 +716,18 @@ export class ProcessDetailComponent implements OnInit, OnDestroy {
     setTimeout(() => {
       this.bpmnViewer?.resize();
       const elements = this.bpmnViewer?.getAllElements() ?? [];
-      const nodeMap = buildMessageNodeMap(elements);
       this.messageSuggestions = extractMessageNames(elements);
-      if (nodeMap.size > 0) {
-        this.bpmnViewer?.addCorrelateOverlays(nodeMap, (name, activityId) => {
-          if (activityId && this.processInstance?.id) {
-            this.cockpitService.getEventSubscriptions({
-              processInstanceId: this.processInstance.id,
-              activityId: activityId,
-              eventType: 'message',
-              firstResult: 0,
-              maxResults: 50
-            })
-              .pipe(
-                timeout(3000),
-                map(subscriptions => subscriptions.length > 0 ? subscriptions[0].eventName : name),
-                catchError(() => of(name)),
-                takeUntilDestroyed(this.destroyRef)
-              )
-              .subscribe(messageName => {
-                this.correlateInitialMessageName = messageName;
-                this.showCorrelateModal = true;
-                this.cdr.markForCheck();
-              });
-          } else {
-            this.correlateInitialMessageName = name;
-            this.showCorrelateModal = true;
-            this.cdr.markForCheck();
-          }
-        });
-      }
+      this.refreshCorrelateOverlays();
       this.cdr.markForCheck();
     });
   }
 
   openCorrelateMessage(): void {
-    this.correlateInitialMessageName = null;
+    if (this.correlateDisabled) return;
+    const awaited = this.awaitedMessageNames;
+    // A single awaited message: prefilled; the field stays free
+    this.correlateInitialMessageName = awaited?.length === 1 ? awaited[0] : null;
+    this.correlateSuggestionsEnabled = true;
     this.showCorrelateModal = true;
     this.cdr.markForCheck();
   }
@@ -1419,6 +1426,232 @@ getTasklistUrl(task: UserTask): string {
     return this.processInstance?.state === 'ACTIVE' || this.processInstance?.state === 'SUSPENDED';
   }
 
+  /** Completed or deleted instance: Migrate and Correlate stay in the action bar, disabled. */
+  isProcessEnded(): boolean {
+    const state = this.processInstance?.state;
+    return state === 'COMPLETED' || state === 'EXTERNALLY_TERMINATED' || state === 'INTERNALLY_TERMINATED';
+  }
+
+  // ==================== Correlate message entry point ====================
+
+  /**
+   * For an ACTIVE instance only: its message subscriptions (one request) and the permission to create a
+   * correlation batch (CREATE or CREATE_BATCH_CORRELATE_MESSAGE on Batch, as the engine checks it).
+   * A suspended or ended instance sends no request: the engine ignores suspended executions anyway.
+   */
+  private loadCorrelateEntry(instance: ProcessInstanceDetail | null): void {
+    this.messageSubscriptions = undefined;
+    this.correlatePermission = undefined;
+    this.calledMessageWait = null;
+    this.calledMessageWaitChecked = false;
+    const instanceId = instance?.id;
+    if (!instanceId || instance?.state !== 'ACTIVE') return;
+
+    this.cockpitService.getProcessInstanceMessageSubscriptions(instanceId)
+      .pipe(
+        timeout(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS),
+        catchError(() => of(null)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(subscriptions => {
+        if (this.processInstance?.id !== instanceId) return;
+        this.messageSubscriptions = subscriptions ?? null;
+        this.refreshCorrelateOverlays();
+        this.checkCalledInstancesWaiting();
+        this.cdr.markForCheck();
+      });
+
+    forkJoin([
+      this.permissionService.checkAuthorization('CREATE', RESOURCE_TYPE.BATCH),
+      this.permissionService.checkAuthorization('CREATE_BATCH_CORRELATE_MESSAGE', RESOURCE_TYPE.BATCH)
+    ])
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(([create, createCorrelate]) => {
+        if (this.processInstance?.id !== instanceId) return;
+        // Either permission is enough; a failed check (null) does not block, the engine stays the final judge
+        if (create === true || createCorrelate === true) {
+          this.correlatePermission = true;
+        } else if (create === false && createCorrelate === false) {
+          this.correlatePermission = false;
+        } else {
+          this.correlatePermission = null;
+        }
+        this.refreshCorrelateOverlays();
+        this.cdr.markForCheck();
+      });
+  }
+
+  /**
+   * A parent that waits for no message itself may have a called instance that does. The called instances are
+   * already loaded with the view; only the ACTIVE ones are asked (one request each, at most
+   * MAX_CALLED_INSTANCES_CHECKED), and only when this instance is ACTIVE with no message subscription.
+   */
+  private checkCalledInstancesWaiting(): void {
+    const instanceId = this.processInstance?.id;
+    if (!instanceId || this.calledMessageWaitChecked || !this.calledInstancesLoaded) return;
+    if (this.processInstance?.state !== 'ACTIVE' || !this.messageSubscriptions || this.messageSubscriptions.length > 0) return;
+    const active = this.calledInstances.filter(c => c.state === 'ACTIVE').slice(0, MAX_CALLED_INSTANCES_CHECKED);
+    this.calledMessageWaitChecked = true;
+    if (active.length === 0) return;
+
+    forkJoin(active.map(child => this.cockpitService.getProcessInstanceMessageSubscriptions(child.id).pipe(
+      map(subscriptions => ({ child, subscriptions })),
+      catchError(() => of({ child, subscriptions: [] as EventSubscription[] }))
+    )))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(results => {
+        if (this.processInstance?.id !== instanceId) return;
+        const waiting = results.find(r => r.subscriptions.length > 0);
+        this.calledMessageWait = waiting
+          ? { instanceId: waiting.child.id, messageNames: distinctMessageNames(waiting.subscriptions) }
+          : null;
+        this.refreshCorrelateOverlays();
+        this.cdr.markForCheck();
+      });
+  }
+
+  /** Call activity of the parent diagram that started the waiting called instance. */
+  private get calledMessageWaitActivityId(): string | null {
+    const childId = this.calledMessageWait?.instanceId;
+    if (!childId) return null;
+    for (const [activityId, ids] of this.callActivityMapping) {
+      if (ids.includes(childId)) return activityId;
+    }
+    return null;
+  }
+
+  /** Names of the messages the instance is waiting for (no duplicates), or null when not known. */
+  get awaitedMessageNames(): string[] | null {
+    if (!this.messageSubscriptions) return null;
+    return distinctMessageNames(this.messageSubscriptions);
+  }
+
+  /** "a, b, c +N" */
+  private formatMessageNames(names: string[]): string {
+    const shown = names.slice(0, MAX_AWAITED_NAMES_IN_TOOLTIP).join(', ');
+    return names.length > MAX_AWAITED_NAMES_IN_TOOLTIP
+      ? `${shown} ${this.translateService.instant('cockpit.correlateMessage.moreNames', { count: String(names.length - MAX_AWAITED_NAMES_IN_TOOLTIP) })}`
+      : shown;
+  }
+
+  /**
+   * i18n key explaining why Correlate is disabled, or null when it is enabled.
+   * Priority: ended, suspended, subscriptions loading, no subscription, permission loading, no permission.
+   */
+  get correlateDisabledReason(): string | null {
+    const state = this.processInstance?.state;
+    if (state !== 'ACTIVE' && state !== 'SUSPENDED') return 'cockpit.correlateMessage.notRunning';
+    if (state === 'SUSPENDED') return 'cockpit.correlateMessage.suspended';
+    if (this.messageSubscriptions === undefined) return 'cockpit.correlateMessage.checkingSubscriptions';
+    if (this.messageSubscriptions !== null && this.messageSubscriptions.length === 0) {
+      return this.calledMessageWait ? 'cockpit.correlateMessage.calledInstanceWaiting' : 'cockpit.correlateMessage.notWaiting';
+    }
+    if (this.correlatePermission === undefined) return 'cockpit.correlateMessage.checkingPermissions';
+    if (this.correlatePermission === false) return 'cockpit.correlateMessage.noPermission';
+    return null;
+  }
+
+  get correlateDisabled(): boolean {
+    return this.correlateDisabledReason !== null;
+  }
+
+  get correlateMessageTooltip(): string {
+    const reason = this.correlateDisabledReason;
+    if (reason === 'cockpit.correlateMessage.calledInstanceWaiting') {
+      return this.translateService.instant(reason, { names: this.formatMessageNames(this.calledMessageWait!.messageNames) });
+    }
+    if (reason) return this.translateService.instant(reason);
+    const names = this.awaitedMessageNames;
+    // Subscriptions could not be loaded: plain label, the engine stays the judge
+    if (!names?.length) return this.translateService.instant('cockpit.batchOps.correlate.label');
+    return this.translateService.instant('cockpit.correlateMessage.waitingFor', { names: this.formatMessageNames(names) });
+  }
+
+  /** Awaited messages first; the names read from the diagram only when the subscriptions could not be loaded. */
+  get correlateSuggestions(): string[] {
+    return this.awaitedMessageNames ?? this.messageSuggestions;
+  }
+
+  /**
+   * Diagram envelopes follow the button: none while it is disabled; on the elements with an active
+   * subscription (with its real message name); on every message element when the subscriptions failed.
+   */
+  private correlateOverlayNodes(elements: any[]): Map<string, string> {
+    if (this.correlateDisabled) return new Map();
+    const subscriptions = this.messageSubscriptions;
+    if (!subscriptions) return buildMessageNodeMap(elements);
+    const ids = new Set(elements.map(e => e.id));
+    const nodes = new Map<string, string>();
+    for (const s of subscriptions) {
+      if (s.activityId && s.eventName && ids.has(s.activityId) && !nodes.has(s.activityId)) {
+        nodes.set(s.activityId, s.eventName);
+      }
+    }
+    return nodes;
+  }
+
+  private refreshCorrelateOverlays(): void {
+    const viewer = this.bpmnViewer;
+    if (!viewer) return;
+    const elements = viewer.getAllElements() ?? [];
+    // Parent whose called instance waits: an envelope on the call activity opens that instance
+    const callActivityId = this.correlateDisabledReason === 'cockpit.correlateMessage.calledInstanceWaiting'
+      ? this.calledMessageWaitActivityId
+      : null;
+    if (callActivityId && elements.some(e => e.id === callActivityId)) {
+      const names = this.formatMessageNames(this.calledMessageWait!.messageNames);
+      viewer.addCorrelateOverlays(
+        new Map([[callActivityId, names]]),
+        () => this.openCalledInstanceWaiting(),
+        name => this.translateService.instant('cockpit.correlateMessage.openCalledInstance', { name })
+      );
+      return;
+    }
+    const nodes = this.correlateOverlayNodes(elements);
+    if (nodes.size === 0) {
+      viewer.clearCorrelateOverlays();
+      return;
+    }
+    viewer.addCorrelateOverlays(nodes, (name, activityId) => this.onCorrelateOverlayClick(name, activityId));
+  }
+
+  openCalledInstanceWaiting(): void {
+    const childId = this.calledMessageWait?.instanceId;
+    if (!childId) return;
+    this.router.navigate(['/cockpit/processes/instance', childId], { queryParams: { from: this.processId } });
+  }
+
+  private onCorrelateOverlayClick(name: string, activityId?: string): void {
+    if (this.correlateDisabled) return;
+    const awaited = activityId ? this.messageSubscriptions?.find(s => s.activityId === activityId)?.eventName : undefined;
+    if (awaited || this.messageSubscriptions || !activityId || !this.processInstance?.id) {
+      this.openCorrelateModalFromDiagram(awaited ?? name);
+      return;
+    }
+    // Subscriptions could not be loaded: ask for this activity only (previous behaviour)
+    this.cockpitService.getEventSubscriptions({
+      processInstanceId: this.processInstance.id,
+      activityId,
+      eventType: 'message',
+      firstResult: 0,
+      maxResults: 50
+    })
+      .pipe(
+        timeout(MESSAGE_SUBSCRIPTIONS_TIMEOUT_MS),
+        map(subscriptions => subscriptions.length > 0 ? subscriptions[0].eventName : name),
+        catchError(() => of(name)),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(messageName => this.openCorrelateModalFromDiagram(messageName));
+  }
+
+  private openCorrelateModalFromDiagram(messageName: string): void {
+    this.correlateInitialMessageName = messageName;
+    this.correlateSuggestionsEnabled = false;
+    this.showCorrelateModal = true;
+    this.cdr.markForCheck();
+  }
+
   // ==================== Migration entry point ====================
 
   /**
@@ -1469,9 +1702,28 @@ getTasklistUrl(task: UserTask): string {
   /**
    * Any running instance, whatever the number of versions (the target can be another process definition),
    * once the permission check has answered; disabled without the permission.
+   * A completed or deleted instance shows it at once, disabled (no permission check).
    */
   get showMigrateInstance(): boolean {
-    return this.isProcessRunning() && this.migrateInstancePermission !== undefined;
+    return this.isProcessEnded() || (this.isProcessRunning() && this.migrateInstancePermission !== undefined);
+  }
+
+  /**
+   * The action bar button is always there for a running or ended instance, so that the bar keeps its shape;
+   * the "Definition version" link keeps showMigrateInstance (hidden while the permission is checked).
+   */
+  get showMigrateButton(): boolean {
+    return this.isProcessRunning() || this.isProcessEnded();
+  }
+
+  /** Running instance whose MIGRATE_INSTANCE check has not answered yet. */
+  get migrateInstanceChecking(): boolean {
+    return this.isProcessRunning() && this.migrateInstancePermission === undefined;
+  }
+
+  /** Ended instance first, then the permission check in progress, then the missing permission. */
+  get migrateInstanceDisabled(): boolean {
+    return this.isProcessEnded() || this.migrateInstanceChecking || this.migrateInstanceDenied;
   }
 
   get isOnLatestVersion(): boolean {
@@ -1480,6 +1732,12 @@ getTasklistUrl(task: UserTask): string {
   }
 
   get migrateInstanceTooltip(): string {
+    if (this.isProcessEnded()) {
+      return this.translateService.instant('cockpit.processDetail.migrateEntry.notRunning');
+    }
+    if (this.migrateInstanceChecking) {
+      return this.translateService.instant('cockpit.processDetail.migrateEntry.checkingPermissions');
+    }
     if (this.migrateInstanceDenied) {
       return this.translateService.instant('cockpit.processes.migrateEntry.noPermission');
     }
@@ -1493,7 +1751,7 @@ getTasklistUrl(task: UserTask): string {
 
   openMigrationWizard(): void {
     const instance = this.processInstance;
-    if (!instance?.id || !instance.processDefinitionId || !this.showMigrateInstance || this.migrateInstanceDenied) return;
+    if (!instance?.id || !instance.processDefinitionId || !this.showMigrateInstance || this.migrateInstanceDisabled) return;
     const latest = this.migrationLatestDefinition;
     const queryParams: Record<string, string> = {
       source: instance.processDefinitionId,

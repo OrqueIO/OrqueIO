@@ -242,6 +242,25 @@
   transform: none;
 }
 
+/* Correlate and Migrate: same wrappers as in the process view, so that the reason shows when the button is
+   disabled (the wrapper carries the tooltip, and takes the keyboard focus while the button is disabled) */
+.pl-correlate-wrapper,
+.pl-migrate-wrapper {
+  display: inline-flex;
+  border-radius: var(--radius-md);
+}
+
+.pl-correlate-wrapper > .toolbar-btn:disabled,
+.pl-migrate-wrapper > .toolbar-btn:disabled {
+  pointer-events: none;
+}
+
+.pl-correlate-wrapper:focus-visible,
+.pl-migrate-wrapper:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 2px;
+}
+
 .toolbar-btn.danger {
   background: rgba(231, 76, 60, 0.2);
   border-color: rgba(231, 76, 60, 0.4);

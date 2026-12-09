@@ -201,12 +201,20 @@
                     <span>{{ 'cockpit.processes.migrateEntry.button' | translate }}</span>
                   </button>
                 </span>
-                <button class="pl-toolbar-btn pl-toolbar-btn--info"
-                        (click)="openCorrelateMessage()"
-                        [title]="'cockpit.batchOps.correlate.label' | translate"
-                        [attr.aria-label]="'cockpit.correlateMessage.ariaLabel' | translate">
-                  <fa-icon [icon]="faEnvelope"></fa-icon>
-                </button>
+                <!-- Disabled without a running instance in the scope, or when the chosen version has no element
+                     that waits for a message (see correlateDisabledReason); otherwise the tooltip states the scope.
+                     The wrapper carries the tooltip so it also shows when the button is disabled. -->
+                <span class="pl-correlate-wrapper" [title]="correlateButtonTooltip">
+                  <button class="pl-toolbar-btn pl-toolbar-btn--info pl-correlate-btn"
+                          data-testid="process-correlate-btn"
+                          [disabled]="correlateDisabled"
+                          [attr.aria-disabled]="correlateDisabled ? 'true' : null"
+                          (click)="openCorrelateMessage()"
+                          [title]="correlateButtonTooltip"
+                          [attr.aria-label]="'cockpit.correlateMessage.ariaLabel' | translate">
+                    <fa-icon [icon]="faEnvelope"></fa-icon>
+                  </button>
+                </span>
               </div>
             </div>
 
@@ -229,6 +237,7 @@
                 (callActivityClick)="navigateToCalledDefinition($event)"
                 (elementClick)="onBpmnElementClick($event)"
                 (viewerReady)="onBpmnViewerReady()"
+                (error)="onBpmnViewerError()"
               ></app-bpmn-viewer>
 
               <div class="empty-state" *ngIf="!loadingDiagram && !bpmnXml">

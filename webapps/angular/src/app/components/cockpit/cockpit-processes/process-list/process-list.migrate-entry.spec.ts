@@ -50,7 +50,7 @@ describe('ProcessListComponent - Migrate entry point', () => {
   }): void {
     cockpitService.getProcessDefinitionByKey.mockReturnValue(of(options.displayed));
     cockpitService.getProcessDefinitionVersions.mockReturnValue(of(options.versions));
-    cockpitService.getActivityStatistics.mockReturnValue(of(
+    cockpitService.getActivityStatisticsOrError.mockReturnValue(of(
       options.runningInDisplayed ? [{ id: 'task', instances: options.runningInDisplayed, failedJobs: 0, incidents: [] }] : []
     ));
     permissionService.checkAuthorization.mockReturnValue(of(options.allowed === undefined ? true : options.allowed));
@@ -75,7 +75,7 @@ describe('ProcessListComponent - Migrate entry point', () => {
       getIncidentsByProcessDefinitionKey: vi.fn().mockReturnValue(of([])),
       getIncidentsByProcessDefinitionId: vi.fn().mockReturnValue(of([])),
       getBpmn20Xml: vi.fn().mockReturnValue(of(null)),
-      getActivityStatistics: vi.fn().mockReturnValue(of([])),
+      getActivityStatisticsOrError: vi.fn().mockReturnValue(of([])),
       getJobDefinitionsByProcessDefinitionKey: vi.fn().mockReturnValue(of({ jobDefinitions: [], count: 0 })),
       getJobDefinitionsByProcessDefinitionId: vi.fn().mockReturnValue(of({ jobDefinitions: [], count: 0 })),
       getCalledProcessDefinitions: vi.fn().mockReturnValue(of([])),
@@ -115,9 +115,13 @@ describe('ProcessListComponent - Migrate entry point', () => {
     const wrapper = button.parentElement!;
     expect(wrapper.closest('.version-selector')).toBeNull();
     expect(wrapper.parentElement?.classList.contains('section-actions')).toBe(true);
+    // The envelope comes next, in its own tooltip wrapper (its tooltip also shows when it is disabled)
     const next = wrapper.nextElementSibling as HTMLElement | null;
-    expect(next?.classList.contains('pl-toolbar-btn--info')).toBe(true);
-    expect(next?.querySelector('fa-icon')).not.toBeNull();
+    expect(next?.classList.contains('pl-correlate-wrapper')).toBe(true);
+    const envelope = next?.firstElementChild as HTMLElement | null;
+    expect(envelope?.getAttribute('data-testid')).toBe('process-correlate-btn');
+    expect(envelope?.classList.contains('pl-toolbar-btn--info')).toBe(true);
+    expect(envelope?.querySelector('fa-icon')).not.toBeNull();
   }
 
   describe('single-version process (no version selector)', () => {
@@ -264,7 +268,7 @@ describe('ProcessListComponent - Migrate entry point', () => {
         .mockReturnValue({ name: 'jonny1', authorizedApps: ['cockpit'] });
       cockpitService.getProcessDefinitionByKey.mockReturnValue(of(v2));
       cockpitService.getProcessDefinitionVersions.mockReturnValue(of([v2, v1]));
-      cockpitService.getActivityStatistics.mockReturnValue(of([{ id: 'task', instances: 1, failedJobs: 0, incidents: [] }]));
+      cockpitService.getActivityStatisticsOrError.mockReturnValue(of([{ id: 'task', instances: 1, failedJobs: 0, incidents: [] }]));
       fixture.detectChanges();
       routeParams$.next({ key: 'invoice' });
 
@@ -325,17 +329,17 @@ describe('ProcessListComponent - Migrate entry point', () => {
 
   it('the disabled state comes from the activity statistics of the displayed version (no extra call)', () => {
     setup({ displayed: v1, versions: [v3, v2, v1], runningInDisplayed: 5 });
-    expect(cockpitService.getActivityStatistics).toHaveBeenCalledWith(v1.id, true);
+    expect(cockpitService.getActivityStatisticsOrError).toHaveBeenCalledWith(v1.id, true);
     expect(migrateButton()!.disabled).toBe(false);
 
     // Display v2, whose activity statistics report no running instance
-    cockpitService.getActivityStatistics.mockReturnValue(of([]));
+    cockpitService.getActivityStatisticsOrError.mockReturnValue(of([]));
     component.selectedVersion = v2.id;
     component.onVersionChange();
     (component as any).cdr.markForCheck();
     fixture.detectChanges();
 
-    expect(cockpitService.getActivityStatistics).toHaveBeenLastCalledWith(v2.id, true);
+    expect(cockpitService.getActivityStatisticsOrError).toHaveBeenLastCalledWith(v2.id, true);
     expect(migrateButton()!.disabled).toBe(true);
     TestBed.inject(HttpTestingController).expectNone(req => req.url.includes('/process-definition/statistics'));
   });

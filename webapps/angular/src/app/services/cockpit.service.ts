@@ -731,6 +731,11 @@ export class CockpitService {
     return this.processDefinitionService.getActivityStatistics(processDefinitionId, includeIncidents);
   }
 
+  /** getActivityStatistics without the empty-list fallback: an error reaches the caller. */
+  getActivityStatisticsOrError(processDefinitionId: string, includeIncidents = true): Observable<ActivityStatistics[]> {
+    return this.processDefinitionService.getActivityStatisticsOrError(processDefinitionId, includeIncidents);
+  }
+
   /**
    * @deprecated Use ProcessDefinitionService.getIncidentsByProcessDefinitionKey() directly
    */
@@ -2066,4 +2071,20 @@ export class CockpitService {
     return this.http.get<EventSubscription[]>(`${this.baseUrl}/event-subscription`, { params: httpParams })
       .pipe(catchError(() => of([])));
   }
+
+  /**
+   * Message subscriptions of a process instance, in one request. Unlike getEventSubscriptions, an error
+   * is not turned into an empty list, so that "waiting for no message" and "could not check" differ.
+   */
+  getProcessInstanceMessageSubscriptions(processInstanceId: string): Observable<EventSubscription[]> {
+    const params = new HttpParams()
+      .set('processInstanceId', processInstanceId)
+      .set('eventType', 'message')
+      .set('firstResult', '0')
+      .set('maxResults', String(MESSAGE_SUBSCRIPTIONS_MAX_RESULTS));
+    return this.http.get<EventSubscription[]>(`${this.baseUrl}/event-subscription`, { params });
+  }
 }
+
+/** The engine refuses unbounded queries; an instance never waits for this many messages at once. */
+export const MESSAGE_SUBSCRIPTIONS_MAX_RESULTS = 500;

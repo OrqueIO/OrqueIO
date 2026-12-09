@@ -60,6 +60,7 @@ describe('ProcessListComponent', () => {
       getIncidentsByProcessDefinitionId: vi.fn().mockReturnValue(of([])),
       getBpmn20Xml: vi.fn().mockReturnValue(of({ bpmn20Xml: '<bpmn></bpmn>' })),
       getActivityStatistics: vi.fn().mockReturnValue(of([])),
+      getActivityStatisticsOrError: vi.fn().mockReturnValue(of([])),
       getJobDefinitionsByProcessDefinitionKey: vi.fn().mockReturnValue(of({ jobDefinitions: [], count: 0 })),
       getJobDefinitionsByProcessDefinitionId: vi.fn().mockReturnValue(of({ jobDefinitions: [], count: 0 })),
       getCalledProcessDefinitions: vi.fn().mockReturnValue(of([])),

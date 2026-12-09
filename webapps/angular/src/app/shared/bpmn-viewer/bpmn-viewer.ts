@@ -135,6 +135,8 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
   private callActivityOverlayIds: string[] = [];
   private callActivityErrorOverlayIds: string[] = [];
   private correlateOverlayIds: string[] = [];
+  // Reason shown by the disabled correlate envelopes, null when they are enabled
+  private correlateOverlaysDisabledReason: string | null = null;
   private correlateOverlayData: Map<string, { btn: HTMLButtonElement; elementId: string; anchorId: string; hideTimer: ReturnType<typeof setTimeout> | null }> = new Map();
   private correlateHoverListeners: Array<() => void> = [];
 
@@ -2037,7 +2039,15 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
     return elementRegistry.getAll();
   }
 
-  addCorrelateOverlays(messageNodes: Map<string, string>, onClick: (messageName: string, activityId?: string) => void): void {
+  /**
+   * Envelope buttons on the given elements (element id -> message name).
+   * `labelFor` replaces the default "Correlate message: <name>" label, e.g. for an envelope that opens a called instance.
+   */
+  addCorrelateOverlays(
+    messageNodes: Map<string, string>,
+    onClick: (messageName: string, activityId?: string) => void,
+    labelFor?: (messageName: string) => string
+  ): void {
     if (!this.viewer || !this.overlays) return;
     this.clearCorrelateOverlays();
 
@@ -2064,12 +2074,17 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
 
       const btn = document.createElement('button');
       btn.className = 'bpmn-correlate-overlay bpmn-correlate-overlay--hidden';
-      const correlateLabel = this.translate.instant('common.viewer.correlateMessage', { name: messageName });
+      const correlateLabel = labelFor
+        ? labelFor(messageName)
+        : this.translate.instant('common.viewer.correlateMessage', { name: messageName });
       btn.title = correlateLabel;
       btn.setAttribute('aria-label', correlateLabel);
+      btn.dataset['correlateLabel'] = correlateLabel;
       btn.innerHTML = envelope;
+      this.applyCorrelateOverlayState(btn);
       btn.addEventListener('click', (e: Event) => {
         e.stopPropagation();
+        if (this.correlateOverlaysDisabledReason !== null) return;
         this.ngZone.run(() => onClick(messageName, elementId));
       });
 
@@ -2084,6 +2099,27 @@ export class BpmnViewerComponent implements AfterViewInit, OnChanges, OnDestroy 
         });
       } catch (_) {}
     });
+  }
+
+  /**
+   * Disabled envelopes (the reason as tooltip, no click), or back to normal with null. Also applies to the
+   * envelopes added later. Only the process view calls it; by default (instance view) the envelopes are enabled.
+   */
+  setCorrelateOverlaysDisabled(reason: string | null): void {
+    this.correlateOverlaysDisabledReason = reason;
+    this.correlateOverlayData.forEach(data => this.applyCorrelateOverlayState(data.btn));
+  }
+
+  private applyCorrelateOverlayState(btn: HTMLButtonElement): void {
+    const reason = this.correlateOverlaysDisabledReason;
+    btn.classList.toggle('bpmn-correlate-overlay--disabled', reason !== null);
+    if (reason !== null) {
+      btn.setAttribute('aria-disabled', 'true');
+      btn.title = reason;
+    } else {
+      btn.removeAttribute('aria-disabled');
+      btn.title = btn.dataset['correlateLabel'] ?? btn.title;
+    }
   }
 
   private setupCorrelateOverlayHover(

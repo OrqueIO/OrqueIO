@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractMessageNames, buildMessageNodeMap } from './message-names.utils';
+import { extractMessageNames, buildMessageNodeMap, hasMessageWaitElement } from './message-names.utils';
 
 function makeEl(
   type: string,
@@ -121,5 +121,26 @@ describe('buildMessageNodeMap', () => {
 
   it('returns empty map for empty input', () => {
     expect(buildMessageNodeMap([]).size).toBe(0);
+  });
+});
+
+describe('hasMessageWaitElement', () => {
+  it('true for each element that waits for a message', () => {
+    expect(hasMessageWaitElement([makeEl('bpmn:ReceiveTask', { messageName: 'M' })])).toBe(true);
+    expect(hasMessageWaitElement([makeEl('bpmn:IntermediateCatchEvent', { messageName: 'M' })])).toBe(true);
+    expect(hasMessageWaitElement([makeEl('bpmn:BoundaryEvent', { messageName: 'M' })])).toBe(true);
+    expect(hasMessageWaitElement([
+      makeEl('bpmn:StartEvent', { messageName: 'M', parentType: 'bpmn:SubProcess', parentTriggeredByEvent: true })
+    ])).toBe(true);
+  });
+
+  it('true for a message name given by an expression (unlike the suggestions)', () => {
+    expect(hasMessageWaitElement([makeEl('bpmn:ReceiveTask', { messageName: '${name}' })])).toBe(true);
+  });
+
+  it('false for the message start event of the process, and for elements without message', () => {
+    expect(hasMessageWaitElement([makeEl('bpmn:StartEvent', { messageName: 'M', parentType: 'bpmn:Process' })])).toBe(false);
+    expect(hasMessageWaitElement([makeEl('bpmn:ReceiveTask'), { type: 'bpmn:Task', businessObject: {} }])).toBe(false);
+    expect(hasMessageWaitElement([])).toBe(false);
   });
 });

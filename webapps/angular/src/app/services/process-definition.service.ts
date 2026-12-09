@@ -293,6 +293,14 @@ export class ProcessDefinitionService {
    * Get activity statistics for a process definition (instance counts per activity)
    */
   getActivityStatistics(processDefinitionId: string, includeIncidents = true): Observable<ActivityStatistics[]> {
+    return this.getActivityStatisticsOrError(processDefinitionId, includeIncidents).pipe(catchError(() => of([])));
+  }
+
+  /**
+   * Same request as getActivityStatistics, but an error is not turned into an empty list,
+   * so that "no running instance" and "could not count" differ.
+   */
+  getActivityStatisticsOrError(processDefinitionId: string, includeIncidents = true): Observable<ActivityStatistics[]> {
     let params = new HttpParams();
     if (includeIncidents) {
       params = params.set('incidents', 'true');
@@ -300,7 +308,7 @@ export class ProcessDefinitionService {
     return this.http.get<ActivityStatistics[]>(
       `${this.baseUrl}/process-definition/${processDefinitionId}/statistics`,
       { params }
-    ).pipe(catchError(() => of([])));
+    );
   }
 
   // ============================================

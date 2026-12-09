@@ -33,6 +33,17 @@ export function extractMessageNames(elements: any[]): string[] {
   return [...seen];
 }
 
+/**
+ * True when the diagram has at least one element that waits for a message: receive task, message intermediate
+ * catch event (also after an event-based gateway), message boundary event, message start event of an event
+ * subprocess, at any depth. The message start event of the process itself does not count (a batch cannot start
+ * an instance). Same detection as the suggestions and the envelopes, except that a name given by an expression
+ * counts: the element still waits for a message.
+ */
+export function hasMessageWaitElement(elements: any[]): boolean {
+  return elements.some(el => getMessageName(el) !== null);
+}
+
 export function buildMessageNodeMap(elements: any[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const el of elements) {
