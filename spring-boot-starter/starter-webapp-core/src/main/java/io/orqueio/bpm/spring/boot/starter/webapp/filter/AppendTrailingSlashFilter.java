@@ -36,12 +36,13 @@ public class AppendTrailingSlashFilter implements Filter {
   @Override
   public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
       throws IOException, ServletException {
-    String requestURI = ((HttpServletRequest) request).getRequestURI();
-      if (requestURI != null && requestURI.startsWith("/") && !requestURI.contains("://")) {
-          ((HttpServletResponse) response).sendRedirect(requestURI + "/");
-      } else {
-          chain.doFilter(request, response);
-      }
+    HttpServletRequest req = (HttpServletRequest) request;
+    String target = req.getContextPath() + req.getServletPath() + "/";
+    if (target.startsWith("/") && !target.startsWith("//") && !target.contains("\\")) {
+      ((HttpServletResponse) response).sendRedirect(target);
+    } else {
+      chain.doFilter(request, response);
+    }
   }
 
 }
