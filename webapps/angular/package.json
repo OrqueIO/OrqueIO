@@ -62,7 +62,12 @@
     "postcss": ">=8.5.10",
     "picomatch": ">=2.3.2",
     "piscina": ">=5.3.2",
-    "minimatch": "^11.0.1",
-    "glob": "^14.0.2"
+    "minimatch": "^11.0.12",
+    "glob": "^14.0.2",
+    "cross-spawn": "^7.1.2",
+    "tar": "^8.1.7"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
