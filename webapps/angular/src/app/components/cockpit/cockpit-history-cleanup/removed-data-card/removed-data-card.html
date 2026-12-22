@@ -1,0 +1,75 @@
+<section class="rdc-card" aria-label="{{ 'cockpit.historyCleanup.removedData.title' | translate }}">
+  <!-- Header -->
+  <div class="rdc-header">
+    <div class="rdc-header__text">
+      <h2 class="rdc-title">{{ 'cockpit.historyCleanup.removedData.title' | translate }}</h2>
+      <p class="rdc-subtitle">{{ 'cockpit.historyCleanup.removedData.subtitle' | translate }}</p>
+    </div>
+    <div
+      class="rdc-period-toggle"
+      role="group"
+      [attr.aria-label]="'cockpit.historyCleanup.removedData.period.aria' | translate"
+    >
+      <button
+        *ngFor="let p of periods"
+        type="button"
+        class="rdc-period-btn"
+        [class.rdc-period-btn--active]="p === activePeriod"
+        [attr.aria-pressed]="p === activePeriod"
+        (click)="setPeriod(p)"
+      >
+        {{ 'cockpit.historyCleanup.removedData.period.' + p | translate }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Loading skeleton -->
+  <ng-container *ngIf="loading">
+    <div class="rdc-metric-grid">
+      <div *ngFor="let _ of [1,2,3,4]" class="rdc-metric-card rdc-skeleton">
+        <div class="rdc-skeleton-line rdc-skeleton-line--short"></div>
+        <div class="rdc-skeleton-line rdc-skeleton-line--tall"></div>
+      </div>
+    </div>
+    <div class="rdc-chart-area rdc-skeleton rdc-chart-area--skeleton"></div>
+  </ng-container>
+
+  <!-- Error -->
+  <ng-container *ngIf="!loading && error">
+    <div class="rdc-error" role="alert">
+      <span>{{ 'cockpit.historyCleanup.removedData.error' | translate }}</span>
+      <button type="button" class="rdc-retry-btn" (click)="retry()">
+        {{ 'cockpit.historyCleanup.removedData.retry' | translate }}
+      </button>
+    </div>
+  </ng-container>
+
+  <!-- Content -->
+  <ng-container *ngIf="!loading && !error">
+    <!-- Metric cards -->
+    <div class="rdc-metric-grid">
+      <div *ngFor="let m of metrics" class="rdc-metric-card">
+        <div class="rdc-metric-label-row">
+          <span class="rdc-dot" [style.background]="m.color"></span>
+          <span class="rdc-metric-label">{{ m.labelKey | translate }}</span>
+        </div>
+        <div class="rdc-metric-value-row">
+          <span class="rdc-metric-total">{{ m.total | number:'1.0-0' }}</span>
+          <span class="rdc-metric-evolution">{{ m.evolution }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="rdc-chart-area">
+      <canvas
+        #chartCanvas
+        role="img"
+        [attr.aria-label]="chartAriaLabel"
+      ></canvas>
+      <div *ngIf="allZero" class="rdc-no-data">
+        {{ 'cockpit.historyCleanup.removedData.chart.noData' | translate }}
+      </div>
+    </div>
+  </ng-container>
+</section>

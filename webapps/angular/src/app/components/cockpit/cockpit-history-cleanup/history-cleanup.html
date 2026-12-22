@@ -1,0 +1,11 @@
+<div class="hc-layout">
+  <app-cockpit-header [breadcrumbs]="breadcrumbs"></app-cockpit-header>
+  <main class="hc-main">
+    <div class="hc-container">
+      <h1 class="hc-title">{{ 'cockpit.menu.historyCleanup' | translate }}</h1>
+      <app-cleanup-status-card (cleanableDataReload)="onCleanableDataReload()"></app-cleanup-status-card>
+      <app-cleanable-data-card [reloadToken]="cleanableDataReloadToken"></app-cleanable-data-card>
+      <app-removed-data-card [reloadToken]="cleanableDataReloadToken"></app-removed-data-card>
+    </div>
+  </main>
+</div>

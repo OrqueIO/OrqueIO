@@ -1,0 +1,591 @@
+import 'zone.js';
+import 'zone.js/testing';
+import { NO_ERRORS_SCHEMA } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { of, Subject, throwError } from 'rxjs';
+
+import { initTestEnvironment } from '../../../../testing/test-utils';
+import { TranslateService } from '../../../../i18n/translate.service';
+import {
+  CleanupJob,
+  HistoryCleanupConfiguration,
+  HistoryCleanupService
+} from '../history-cleanup.service';
+import {
+  CleanupStatusCardComponent,
+  computeCleanupState,
+  formatWindowTime,
+  isTimeInWindow
+} from './cleanup-status-card';
+
+
+const CFG_ENABLED: HistoryCleanupConfiguration = {
+  enabled: true,
+  batchWindowStartTime: '23:00',
+  batchWindowEndTime: '03:00'
+};
+
+const CFG_DISABLED: HistoryCleanupConfiguration = {
+  enabled: false,
+  batchWindowStartTime: null,
+  batchWindowEndTime: null
+};
+
+const CFG_NO_WINDOW: HistoryCleanupConfiguration = {
+  enabled: true,
+  batchWindowStartTime: null,
+  batchWindowEndTime: null
+};
+
+const NOW_OUTSIDE_WINDOW = new Date('2024-01-15T10:00:00Z');
+const NOW_INSIDE_WINDOW  = new Date('2024-01-15T23:30:00Z');
+const FUTURE_DUE_FIXED   = new Date(NOW_OUTSIDE_WINDOW.getTime() + 60 * 60 * 1000).toISOString();
+const PAST_DUE_FIXED     = new Date(NOW_OUTSIDE_WINDOW.getTime() - 60 * 1000).toISOString();
+
+const FUTURE_DUE = new Date(Date.now() + 10 * 60 * 60 * 1000).toISOString();
+
+function makeJob(overrides: Partial<CleanupJob> = {}): CleanupJob {
+  return {
+    id: 'job1',
+    dueDate: null,
+    suspended: false,
+    retries: 3,
+    exceptionMessage: null,
+    failedActivityId: null,
+    createTime: null,
+    ...overrides
+  };
+}
+
+
+describe('computeCleanupState', () => {
+  it('returns disabled when config.enabled=false', () => {
+    const r = computeCleanupState(CFG_DISABLED, [], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('disabled');
+  });
+
+  it('returns failed when non-suspended job has retries=0 and exceptionMessage', () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'OOM' });
+    const r = computeCleanupState(CFG_ENABLED, [job], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('failed');
+    if (r.kind === 'failed') expect(r.jobs[0].id).toBe('job1');
+  });
+
+  it('ignores suspended jobs when checking for failed', () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'OOM', suspended: true });
+    const r = computeCleanupState(CFG_ENABLED, [job], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).not.toBe('failed');
+  });
+
+  it('disabled is higher priority than failed', () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'err' });
+    const r = computeCleanupState(CFG_DISABLED, [job], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('disabled');
+  });
+
+  it('returns running when job has no due date', () => {
+    const r = computeCleanupState(CFG_ENABLED, [makeJob({ dueDate: null })], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('running');
+  });
+
+  it('returns running when due date has passed', () => {
+    const r = computeCleanupState(CFG_ENABLED, [makeJob({ dueDate: PAST_DUE_FIXED })], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('running');
+  });
+
+  it('returns running when no window and non-suspended job has future dueDate', () => {
+    const r = computeCleanupState(CFG_NO_WINDOW, [makeJob({ dueDate: FUTURE_DUE_FIXED })], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('running');
+  });
+
+  it('returns running when now is inside the window', () => {
+    const r = computeCleanupState(CFG_ENABLED, [makeJob({ dueDate: FUTURE_DUE_FIXED })], NOW_INSIDE_WINDOW);
+    expect(r.kind).toBe('running');
+  });
+
+  it('failed has higher priority than running', () => {
+    const failed = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err' });
+    const active = makeJob({ id: 'j2', dueDate: null });
+    const r = computeCleanupState(CFG_ENABLED, [failed, active], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('failed');
+  });
+
+  it('returns scheduled when window configured and job has future dueDate', () => {
+    const r = computeCleanupState(CFG_ENABLED, [makeJob({ dueDate: FUTURE_DUE_FIXED })], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('scheduled');
+    if (r.kind === 'scheduled') {
+      expect(r.targetMs).toBe(new Date(FUTURE_DUE_FIXED).getTime());
+      expect(r.windowStart).toBe('23:00');
+      expect(r.windowEnd).toBe('03:00');
+    }
+  });
+
+  it('returns scheduled with time-until-window when no jobs', () => {
+    const r = computeCleanupState(CFG_ENABLED, [], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('scheduled');
+    if (r.kind === 'scheduled') {
+      expect(r.targetMs).toBeGreaterThan(NOW_OUTSIDE_WINDOW.getTime());
+    }
+  });
+
+  it('returns noSchedule when no window and no jobs', () => {
+    const r = computeCleanupState(CFG_NO_WINDOW, [], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('noSchedule');
+  });
+
+  it('returns noSchedule when no window and only suspended jobs', () => {
+    const job = makeJob({ suspended: true });
+    const r = computeCleanupState(CFG_NO_WINDOW, [job], NOW_OUTSIDE_WINDOW);
+    expect(r.kind).toBe('noSchedule');
+  });
+});
+
+describe('isTimeInWindow', () => {
+  it('returns true when time is inside a non-wrapping window', () => {
+    const now = new Date('2024-01-15T14:00:00');
+    expect(isTimeInWindow('09:00', '17:00', now)).toBe(true);
+  });
+
+  it('returns false when time is outside a non-wrapping window', () => {
+    const now = new Date('2024-01-15T08:00:00');
+    expect(isTimeInWindow('09:00', '17:00', now)).toBe(false);
+  });
+
+  it('returns true when inside midnight-wrapping window (before midnight)', () => {
+    const now = new Date('2024-01-15T23:30:00');
+    expect(isTimeInWindow('23:00', '03:00', now)).toBe(true);
+  });
+
+  it('returns true when inside midnight-wrapping window (after midnight)', () => {
+    const now = new Date('2024-01-15T01:00:00');
+    expect(isTimeInWindow('23:00', '03:00', now)).toBe(true);
+  });
+
+  it('returns false when outside midnight-wrapping window', () => {
+    const now = new Date('2024-01-15T10:00:00');
+    expect(isTimeInWindow('23:00', '03:00', now)).toBe(false);
+  });
+});
+
+describe('formatWindowTime', () => {
+  it('returns HH:mm for ISO-like strings', () => {
+    expect(formatWindowTime('23:00:00+0200')).toBe('23:00');
+  });
+
+  it('returns unchanged string when shorter than 5', () => {
+    expect(formatWindowTime('9:00')).toBe('9:00');
+  });
+});
+
+
+describe('CleanupStatusCardComponent', () => {
+  beforeAll(() => { initTestEnvironment(); });
+
+  let fixture: ComponentFixture<CleanupStatusCardComponent>;
+  let comp: CleanupStatusCardComponent;
+  let svc: ReturnType<typeof makeSvc>;
+  let langSubject: Subject<string>;
+
+  function makeSvc(configResult = of(CFG_ENABLED), jobsResult = of([] as CleanupJob[])) {
+    return {
+      getCleanupConfiguration: vi.fn().mockReturnValue(configResult),
+      getCleanupJobs: vi.fn().mockReturnValue(jobsResult),
+      triggerCleanup: vi.fn().mockReturnValue(of({ id: 'j1' })),
+      setJobRetries: vi.fn().mockReturnValue(of(undefined)),
+      getJobStacktrace: vi.fn().mockReturnValue(of('stack trace here'))
+    };
+  }
+
+  async function create(
+    svcOverrides?: Partial<ReturnType<typeof makeSvc>>,
+    configResult = of(CFG_ENABLED),
+    jobsResult = of([] as CleanupJob[])
+  ): Promise<void> {
+    langSubject = new Subject();
+    svc = { ...makeSvc(configResult, jobsResult), ...svcOverrides };
+
+    await TestBed.configureTestingModule({
+      imports: [CleanupStatusCardComponent],
+      providers: [
+        {
+          provide: TranslateService,
+          useValue: {
+            currentLang$: langSubject.asObservable(),
+            locale: 'en-US',
+            instant: (key: string, params?: Record<string, string>) =>
+              params ? `${key}(${JSON.stringify(params)})` : key
+          }
+        },
+        { provide: HistoryCleanupService, useValue: svc }
+      ],
+      schemas: [NO_ERRORS_SCHEMA]
+    }).compileComponents();
+
+    fixture = TestBed.createComponent(CleanupStatusCardComponent);
+    comp = fixture.componentInstance;
+  }
+
+  afterEach(() => { TestBed.resetTestingModule(); });
+
+
+  it('starts in loading state before first fetch completes', async () => {
+    const slow$ = new Subject<HistoryCleanupConfiguration>();
+    await create({ getCleanupConfiguration: vi.fn().mockReturnValue(slow$) });
+    expect(comp.state.kind).toBe('loading');
+  });
+
+  it('calls getCleanupConfiguration and getCleanupJobs on init', async () => {
+    await create();
+    fixture.detectChanges();
+    expect(svc.getCleanupConfiguration).toHaveBeenCalled();
+    expect(svc.getCleanupJobs).toHaveBeenCalled();
+  });
+
+  it('shows noSchedule state when config enabled, no window, no jobs', async () => {
+    await create({}, of(CFG_NO_WINDOW), of([]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('noSchedule');
+  });
+
+  it('shows loadError state when fetch fails', async () => {
+    await create({
+      getCleanupConfiguration: vi.fn().mockReturnValue(throwError(() => ({ status: 500 })))
+    });
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('loadError');
+  });
+
+  it('shows disabled state when engine not enabled', async () => {
+    await create({}, of(CFG_DISABLED), of([]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('disabled');
+  });
+
+  it('shows running state when active job has no due date', async () => {
+    const job = makeJob({ dueDate: null });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('running');
+  });
+
+  it('shows failed state when job has retries=0 and exceptionMessage', async () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'OOME' });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('failed');
+  });
+
+  it('shows scheduled state when window configured and job has future dueDate', async () => {
+    const job = makeJob({ dueDate: FUTURE_DUE });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('scheduled');
+  });
+
+
+  it('re-fetches when poll$ emits again', async () => {
+    await create();
+    fixture.detectChanges();
+    const initCalls = (svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length;
+    // Simulate a timer tick by directly emitting on poll$
+    (comp as unknown as { poll$: Subject<void> }).poll$.next();
+    expect((svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(initCalls);
+  });
+
+  it('stops polling after component is destroyed', async () => {
+    await create();
+    fixture.detectChanges();
+    fixture.destroy();
+    const callsBefore = (svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length;
+    (comp as unknown as { poll$: Subject<void> }).poll$.next();
+    expect((svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+  });
+
+
+  it('emits cleanableDataReload when exiting running state', async () => {
+    let callCount = 0;
+    const getCleanupJobsMock = vi.fn().mockImplementation(() => {
+      callCount++;
+      return callCount === 1
+        ? of([makeJob({ dueDate: null })])
+        : of([]);
+    });
+    const spy = vi.fn();
+
+    await create({ getCleanupJobs: getCleanupJobsMock }, of(CFG_NO_WINDOW));
+    comp.cleanableDataReload.subscribe(spy);
+    fixture.detectChanges();
+
+    expect(comp.state.kind).toBe('running');
+    expect(spy).not.toHaveBeenCalled();
+
+    (comp as unknown as { poll$: Subject<void> }).poll$.next();
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('noSchedule');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not emit cleanableDataReload when staying non-running', async () => {
+    const spy = vi.fn();
+    await create();
+    comp.cleanableDataReload.subscribe(spy);
+    fixture.detectChanges();
+    (comp as unknown as { poll$: Subject<void> }).poll$.next();
+    fixture.detectChanges();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('does not emit cleanableDataReload when entering running state', async () => {
+    let callCount = 0;
+    const getCleanupJobsMock = vi.fn().mockImplementation(() => {
+      callCount++;
+      return callCount === 1
+        ? of([])
+        : of([makeJob({ dueDate: null })]);
+    });
+    const spy = vi.fn();
+
+    await create({ getCleanupJobs: getCleanupJobsMock }, of(CFG_NO_WINDOW));
+    comp.cleanableDataReload.subscribe(spy);
+    fixture.detectChanges();
+
+    expect(comp.state.kind).toBe('noSchedule');
+
+    (comp as unknown as { poll$: Subject<void> }).poll$.next();
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('running');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+
+  it('shows confirm dialog when onCleanupNow() called', async () => {
+    await create();
+    fixture.detectChanges();
+    comp.onCleanupNow();
+    fixture.detectChanges();
+    expect(comp.showConfirm).toBe(true);
+  });
+
+  it('hides confirm and does NOT call triggerCleanup on cancel', async () => {
+    await create();
+    fixture.detectChanges();
+    comp.onCleanupNow();
+    comp.onCancelConfirm();
+    fixture.detectChanges();
+    expect(comp.showConfirm).toBe(false);
+    expect(svc.triggerCleanup).not.toHaveBeenCalled();
+  });
+
+  it('calls triggerCleanup on confirm and refreshes', async () => {
+    await create();
+    fixture.detectChanges();
+    const initCalls = (svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length;
+    comp.onConfirmCleanup();
+    fixture.detectChanges();
+    expect(svc.triggerCleanup).toHaveBeenCalledTimes(1);
+    expect((svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(initCalls);
+  });
+
+  it('shows 403 error when triggerCleanup returns 403', async () => {
+    await create({
+      triggerCleanup: vi.fn().mockReturnValue(throwError(() => ({ status: 403, error: null })))
+    });
+    fixture.detectChanges();
+    comp.onConfirmCleanup();
+    fixture.detectChanges();
+    expect(comp.actionError).toContain('cleanup.error.403');
+  });
+
+  it('shows server message when triggerCleanup returns 400 with message', async () => {
+    await create({
+      triggerCleanup: vi.fn().mockReturnValue(throwError(() => ({
+        status: 400,
+        error: { message: 'Invalid parameters' }
+      })))
+    });
+    fixture.detectChanges();
+    comp.onConfirmCleanup();
+    fixture.detectChanges();
+    expect(comp.actionError).toBe('Invalid parameters');
+  });
+
+  it('falls back to generic error when no message on non-403', async () => {
+    await create({
+      triggerCleanup: vi.fn().mockReturnValue(throwError(() => ({ status: 500, error: null })))
+    });
+    fixture.detectChanges();
+    comp.onConfirmCleanup();
+    fixture.detectChanges();
+    expect(comp.actionError).toContain('cleanup.error.generic');
+  });
+
+  it('dismisses action error', async () => {
+    await create({
+      triggerCleanup: vi.fn().mockReturnValue(throwError(() => ({ status: 500, error: null })))
+    });
+    fixture.detectChanges();
+    comp.onConfirmCleanup();
+    fixture.detectChanges();
+    expect(comp.actionError).toBeTruthy();
+    comp.dismissActionError();
+    expect(comp.actionError).toBe('');
+  });
+
+  it('clears action error on new confirm', async () => {
+    await create();
+    fixture.detectChanges();
+    comp.actionError = 'previous error';
+    comp.onConfirmCleanup();
+    fixture.detectChanges();
+    expect(comp.actionError).toBe('');
+  });
+
+
+  it('calls setJobRetries(jobId, 1) for each failed job on retry', async () => {
+    const job1 = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err1' });
+    const job2 = makeJob({ id: 'j2', retries: 0, exceptionMessage: 'err2' });
+    await create({}, of(CFG_ENABLED), of([job1, job2]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('failed');
+
+    comp.onRetry();
+    fixture.detectChanges();
+
+    expect(svc.setJobRetries).toHaveBeenCalledWith('j1', 1);
+    expect(svc.setJobRetries).toHaveBeenCalledWith('j2', 1);
+  });
+
+  it('refreshes after retry', async () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'err' });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    const initCalls = (svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length;
+    comp.onRetry();
+    fixture.detectChanges();
+    expect((svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(initCalls);
+  });
+
+  it('shows retry error when any setJobRetries fails', async () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'err' });
+    await create(
+      { setJobRetries: vi.fn().mockReturnValue(throwError(() => ({ status: 500 }))) },
+      of(CFG_ENABLED),
+      of([job])
+    );
+    fixture.detectChanges();
+    comp.onRetry();
+    fixture.detectChanges();
+    expect(comp.actionError).toContain('retry.error');
+  });
+
+
+  it('loads stack trace when details is opened', async () => {
+    const job = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err' });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+
+    const details = document.createElement('details');
+    details.open = true;
+    comp.onDetailsToggle('j1', { target: details } as unknown as Event);
+    fixture.detectChanges();
+
+    expect(svc.getJobStacktrace).toHaveBeenCalledWith('j1');
+    expect(comp.stackTrace['j1']).toBe('stack trace here');
+  });
+
+  it('does not load stack trace again when already loaded', async () => {
+    const job = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err' });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+
+    const details = document.createElement('details');
+    details.open = true;
+    comp.onDetailsToggle('j1', { target: details } as unknown as Event);
+    comp.onDetailsToggle('j1', { target: details } as unknown as Event);
+    fixture.detectChanges();
+
+    expect(svc.getJobStacktrace).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows loading while stack trace is fetching', async () => {
+    const slow$ = new Subject<string>();
+    const job = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err' });
+    await create(
+      { getJobStacktrace: vi.fn().mockReturnValue(slow$) },
+      of(CFG_ENABLED),
+      of([job])
+    );
+    fixture.detectChanges();
+
+    const details = document.createElement('details');
+    details.open = true;
+    comp.onDetailsToggle('j1', { target: details } as unknown as Event);
+    fixture.detectChanges();
+
+    expect(comp.stackTrace['j1']).toBe('loading');
+  });
+
+  it('shows error when stack trace fetch fails', async () => {
+    const job = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err' });
+    await create(
+      { getJobStacktrace: vi.fn().mockReturnValue(throwError(() => ({ status: 500 }))) },
+      of(CFG_ENABLED),
+      of([job])
+    );
+    fixture.detectChanges();
+
+    const details = document.createElement('details');
+    details.open = true;
+    comp.onDetailsToggle('j1', { target: details } as unknown as Event);
+    fixture.detectChanges();
+
+    expect(comp.stackTrace['j1']).toBe('error');
+  });
+
+  it('does not load stack trace when details is closed', async () => {
+    const job = makeJob({ id: 'j1', retries: 0, exceptionMessage: 'err' });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+
+    const details = document.createElement('details');
+    details.open = false;
+    comp.onDetailsToggle('j1', { target: details } as unknown as Event);
+
+    expect(svc.getJobStacktrace).not.toHaveBeenCalled();
+  });
+
+
+  it('failedJobs returns empty array when state is not failed', async () => {
+    await create();
+    fixture.detectChanges();
+    expect(comp.failedJobs).toEqual([]);
+  });
+
+  it('stateTitle returns key string for disabled state', async () => {
+    await create({}, of(CFG_DISABLED), of([]));
+    fixture.detectChanges();
+    expect(comp.stateTitle).toContain('state.disabled');
+  });
+
+  it('stateTitle returns key string for noSchedule state', async () => {
+    await create({}, of(CFG_NO_WINDOW), of([]));
+    fixture.detectChanges();
+    expect(comp.stateTitle).toContain('state.noSchedule');
+  });
+
+  it('stateTitle returns key string with params for scheduled state', async () => {
+    const job = makeJob({ dueDate: FUTURE_DUE });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    expect(comp.stateTitle).toContain('state.scheduled');
+  });
+
+  it('scheduledWindowStart/End reflect config values', async () => {
+    const job = makeJob({ dueDate: FUTURE_DUE });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('scheduled');
+    expect(comp.scheduledWindowStart).toBe('23:00');
+    expect(comp.scheduledWindowEnd).toBe('03:00');
+  });
+});

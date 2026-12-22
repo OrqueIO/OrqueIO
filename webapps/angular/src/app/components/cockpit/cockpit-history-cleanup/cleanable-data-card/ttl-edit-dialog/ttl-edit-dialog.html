@@ -1,0 +1,131 @@
+<div class="ttl-backdrop" (click)="onBackdropClick($event)">
+  <section
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="ttl-title"
+    class="ttl-card"
+    (click)="$event.stopPropagation()">
+
+    <!-- Header -->
+    <div class="ttl-header">
+      <div class="ttl-header-text">
+        <h2 id="ttl-title" class="ttl-title">
+          {{ 'cockpit.historyCleanup.ttl.dialog.title' | translate }}
+        </h2>
+        <span class="ttl-subtitle">{{ subtitle }}</span>
+      </div>
+      <button
+        #closeBtn
+        type="button"
+        class="ttl-close-btn"
+        [attr.aria-label]="'cockpit.historyCleanup.ttl.dialog.close' | translate"
+        (click)="close()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Body -->
+    <div class="ttl-body">
+
+      <!-- Current value -->
+      <span class="ttl-current">
+        {{ 'cockpit.historyCleanup.ttl.dialog.currentValue' | translate }}
+        <b>{{ item.ttlLabel }}</b>
+      </span>
+
+      <!-- Radio fieldset -->
+      <fieldset class="ttl-fieldset">
+        <legend class="ttl-legend">
+          {{ 'cockpit.historyCleanup.ttl.dialog.chooseLegend' | translate }}
+        </legend>
+
+        <!-- Clear -->
+        <label class="ttl-radio-card" [class.ttl-radio-card--active]="mode === 'clear'">
+          <input
+            type="radio"
+            name="ttl-mode"
+            class="ttl-radio"
+            [checked]="mode === 'clear'"
+            (change)="onModeChange('clear')">
+          <span class="ttl-radio-text">
+            <span class="ttl-radio-label">{{ 'cockpit.historyCleanup.ttl.dialog.clearLabel' | translate }}</span>
+            <span class="ttl-radio-desc">{{ 'cockpit.historyCleanup.ttl.dialog.clearDesc' | translate }}</span>
+          </span>
+        </label>
+
+        <!-- Update -->
+        <label class="ttl-radio-card" [class.ttl-radio-card--active]="mode === 'update'">
+          <input
+            type="radio"
+            name="ttl-mode"
+            class="ttl-radio"
+            [checked]="mode === 'update'"
+            (change)="onModeChange('update')">
+          <span class="ttl-radio-text">
+            <span class="ttl-radio-label">{{ 'cockpit.historyCleanup.ttl.dialog.updateLabel' | translate }}</span>
+            <span class="ttl-radio-desc">{{ 'cockpit.historyCleanup.ttl.dialog.updateDesc' | translate }}</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <!-- Number input -->
+      <div class="ttl-input-group">
+        <label for="ttl-days" class="ttl-input-label">
+          {{ 'cockpit.historyCleanup.ttl.dialog.inputLabel' | translate }}
+        </label>
+        <div class="ttl-input-wrap" [class.ttl-input-wrap--error]="showError">
+          <input
+            id="ttl-days"
+            type="number"
+            min="0"
+            step="1"
+            class="ttl-input"
+            [value]="daysStr"
+            [disabled]="mode === 'clear'"
+            (input)="onDaysInput($event)"
+            (blur)="onDaysBlur()">
+          <span class="ttl-days-suffix">
+            {{ 'cockpit.historyCleanup.ttl.dialog.daysSuffix' | translate }}
+          </span>
+        </div>
+        @if (showError) {
+          <span class="ttl-input-error" role="alert">{{ validationError }}</span>
+        } @else {
+          <span class="ttl-input-hint">{{ 'cockpit.historyCleanup.ttl.dialog.inputHint' | translate }}</span>
+        }
+      </div>
+
+      <!-- Note -->
+      <div class="ttl-note">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" aria-hidden="true" class="ttl-note-icon">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 8h.01"/>
+          <path d="M11 12h1v4h1"/>
+        </svg>
+        <span>{{ noteText }}</span>
+      </div>
+
+    </div>
+
+    <!-- Save error -->
+    @if (saveError) {
+      <div class="ttl-save-error" role="alert">{{ saveError }}</div>
+    }
+
+    <!-- Footer -->
+    <div class="ttl-footer">
+      <button type="button" class="ttl-btn-close" [disabled]="saving" (click)="close()">
+        {{ 'cockpit.historyCleanup.ttl.dialog.close' | translate }}
+      </button>
+      <button type="button" class="ttl-btn-save" [disabled]="saveDisabled" (click)="save()">
+        @if (saving) {
+          <span class="ttl-saving-spinner" aria-hidden="true"></span>
+        }
+        {{ 'cockpit.historyCleanup.ttl.dialog.save' | translate }}
+      </button>
+    </div>
+
+  </section>
+</div>

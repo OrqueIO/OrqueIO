@@ -1,0 +1,201 @@
+.rdc-card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  padding: 20px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Header */
+.rdc-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rdc-header__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rdc-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: #111827;
+  margin: 0;
+}
+
+.rdc-subtitle {
+  font-size: 13px;
+  color: #4b5563;
+  margin: 0;
+}
+
+/* Period toggle */
+.rdc-period-toggle {
+  display: flex;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  overflow: hidden;
+  height: 44px;
+}
+
+.rdc-period-btn {
+  padding: 0 14px;
+  border: none;
+  border-left: 1px solid #e5e7eb;
+  background: #fff;
+  color: #374151;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  height: 100%;
+  white-space: nowrap;
+}
+
+.rdc-period-btn:first-child {
+  border-left: none;
+}
+
+.rdc-period-btn--active {
+  background: #eaf1fe;
+  color: #2563eb;
+  font-weight: 600;
+}
+
+/* Metric grid */
+.rdc-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.rdc-metric-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rdc-metric-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rdc-dot {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.rdc-metric-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: #4b5563;
+  letter-spacing: 0.04em;
+}
+
+.rdc-metric-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.rdc-metric-total {
+  font-size: 26px;
+  font-weight: 700;
+  color: #111827;
+  line-height: 1;
+}
+
+.rdc-metric-evolution {
+  font-size: 13px;
+  color: #4b5563;
+}
+
+/* Chart */
+.rdc-chart-area {
+  position: relative;
+  height: 200px;
+}
+
+.rdc-chart-area canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.rdc-no-data {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: #6b7280;
+  pointer-events: none;
+}
+
+/* Loading skeleton */
+.rdc-skeleton {
+  animation: rdc-pulse 1.5s ease-in-out infinite;
+  background: #f3f4f6;
+}
+
+.rdc-chart-area--skeleton {
+  border-radius: 10px;
+}
+
+.rdc-skeleton-line {
+  border-radius: 4px;
+  background: #e5e7eb;
+}
+
+.rdc-skeleton-line--short {
+  height: 12px;
+  width: 60%;
+}
+
+.rdc-skeleton-line--tall {
+  height: 28px;
+  width: 40%;
+}
+
+@keyframes rdc-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.5; }
+}
+
+/* Error */
+.rdc-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #374151;
+  font-size: 14px;
+}
+
+.rdc-retry-btn {
+  padding: 6px 14px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+  cursor: pointer;
+  color: #374151;
+}
+
+.rdc-retry-btn:hover {
+  background: #f9fafb;
+}

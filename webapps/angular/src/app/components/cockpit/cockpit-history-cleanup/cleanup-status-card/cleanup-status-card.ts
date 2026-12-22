@@ -1,0 +1,326 @@
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  DestroyRef,
+  EventEmitter,
+  OnInit,
+  Output,
+  inject
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import {
+  Observable,
+  Subject,
+  forkJoin,
+  fromEvent,
+  merge,
+  of,
+  timer
+} from 'rxjs';
+import { catchError, map, switchMap } from 'rxjs/operators';
+
+import { TranslatePipe } from '../../../../i18n/translate.pipe';
+import { TranslateService } from '../../../../i18n/translate.service';
+import { ConfirmDialogComponent } from '../../../../shared/confirm-dialog/confirm-dialog';
+import {
+  CleanupJob,
+  HistoryCleanupConfiguration,
+  HistoryCleanupService
+} from '../history-cleanup.service';
+
+
+export type CleanupState =
+  | { kind: 'loading' }
+  | { kind: 'loadError' }
+  | { kind: 'disabled' }
+  | { kind: 'failed'; jobs: CleanupJob[] }
+  | { kind: 'running' }
+  | { kind: 'scheduled'; targetMs: number; windowStart: string; windowEnd: string }
+  | { kind: 'noSchedule' };
+
+
+export function computeCleanupState(
+  config: HistoryCleanupConfiguration,
+  jobs: CleanupJob[],
+  now: Date
+): Exclude<CleanupState, { kind: 'loading' } | { kind: 'loadError' }> {
+  if (!config.enabled) return { kind: 'disabled' };
+
+  const failedJobs = jobs.filter(j => !j.suspended && j.retries === 0 && !!j.exceptionMessage);
+  if (failedJobs.length > 0) return { kind: 'failed', jobs: failedJobs };
+
+  const hasWindow = !!(config.batchWindowStartTime && config.batchWindowEndTime);
+  const activeJobs = jobs.filter(j => !j.suspended);
+
+  const isJobRunning = (j: CleanupJob): boolean => {
+    if (j.dueDate === null) return true;
+    if (new Date(j.dueDate).getTime() <= now.getTime()) return true;
+    if (!hasWindow) return true;
+    return isTimeInWindow(config.batchWindowStartTime!, config.batchWindowEndTime!, now);
+  };
+
+  if (activeJobs.some(isJobRunning)) return { kind: 'running' };
+
+  if (hasWindow) {
+    const futureJob = activeJobs.find(
+      j => j.dueDate !== null && new Date(j.dueDate).getTime() > now.getTime()
+    );
+    const targetMs = futureJob
+      ? new Date(futureJob.dueDate!).getTime()
+      : nextWindowStartMs(config.batchWindowStartTime!, now);
+    return {
+      kind: 'scheduled',
+      targetMs,
+      windowStart: formatWindowTime(config.batchWindowStartTime!),
+      windowEnd: formatWindowTime(config.batchWindowEndTime!)
+    };
+  }
+
+  return { kind: 'noSchedule' };
+}
+
+export function isTimeInWindow(start: string, end: string, now: Date): boolean {
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const startMin = sh * 60 + sm;
+  const endMin = eh * 60 + em;
+  return startMin <= endMin
+    ? nowMin >= startMin && nowMin < endMin
+    : nowMin >= startMin || nowMin < endMin;
+}
+
+function nextWindowStartMs(start: string, now: Date): number {
+  const [sh, sm] = start.split(':').map(Number);
+  const targetMin = sh * 60 + sm;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  let diffMin = targetMin - nowMin;
+  if (diffMin <= 0) diffMin += 24 * 60;
+  return now.getTime() + diffMin * 60_000;
+}
+
+export function formatWindowTime(t: string): string {
+  return t.length >= 5 ? t.substring(0, 5) : t;
+}
+
+
+@Component({
+  selector: 'app-cleanup-status-card',
+  standalone: true,
+  imports: [CommonModule, TranslatePipe, ConfirmDialogComponent],
+  templateUrl: './cleanup-status-card.html',
+  styleUrl: './cleanup-status-card.css',
+  changeDetection: ChangeDetectionStrategy.OnPush
+})
+export class CleanupStatusCardComponent implements OnInit {
+  private svc = inject(HistoryCleanupService);
+  private cdr = inject(ChangeDetectorRef);
+  private translateSvc = inject(TranslateService);
+  private destroyRef = inject(DestroyRef);
+
+  @Output() cleanableDataReload = new EventEmitter<void>();
+
+  state: CleanupState = { kind: 'loading' };
+  showConfirm = false;
+  actionError = '';
+  stackTrace: Record<string, string | 'loading' | 'error'> = {};
+
+  private wasRunning = false;
+  private readonly poll$ = new Subject<void>();
+  private readonly refresh$ = new Subject<void>();
+
+  ngOnInit(): void {
+    this.translateSvc.currentLang$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.cdr.markForCheck());
+
+    merge(this.poll$, this.refresh$).pipe(
+      switchMap(() => this.fetch()),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(next => this.applyState(next));
+
+    this.poll$.next();
+
+    timer(5000, 5000).pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => {
+      if (!document.hidden) this.poll$.next();
+    });
+
+    fromEvent(document, 'visibilitychange').pipe(
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => {
+      if (!document.hidden) this.poll$.next();
+    });
+  }
+
+  private fetch(): Observable<CleanupState> {
+    return forkJoin({
+      config: this.svc.getCleanupConfiguration(),
+      jobs: this.svc.getCleanupJobs()
+    }).pipe(
+      map(({ config, jobs }) => computeCleanupState(config, jobs, new Date())),
+      catchError(() => of<CleanupState>({ kind: 'loadError' }))
+    );
+  }
+
+  private applyState(next: CleanupState): void {
+    const prevRunning = this.wasRunning;
+    const nowRunning = next.kind === 'running';
+    this.wasRunning = nowRunning;
+    this.state = next;
+    this.cdr.markForCheck();
+    if (prevRunning && !nowRunning) {
+      this.cleanableDataReload.emit();
+    }
+  }
+
+
+  get failedJobs(): CleanupJob[] {
+    return this.state.kind === 'failed' ? this.state.jobs : [];
+  }
+
+  get scheduledTargetMs(): number {
+    return this.state.kind === 'scheduled' ? this.state.targetMs : 0;
+  }
+
+  get scheduledWindowStart(): string {
+    return this.state.kind === 'scheduled' ? this.state.windowStart : '';
+  }
+
+  get scheduledWindowEnd(): string {
+    return this.state.kind === 'scheduled' ? this.state.windowEnd : '';
+  }
+
+  get stateTitle(): string {
+    switch (this.state.kind) {
+      case 'loading':
+      case 'loadError':
+        return '';
+      case 'disabled':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.disabled');
+      case 'failed':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.failed');
+      case 'running':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.running');
+      case 'scheduled':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.scheduled', {
+          when: this.formatRelativeTime(this.state.targetMs)
+        });
+      case 'noSchedule':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.noSchedule');
+    }
+  }
+
+  get stateSubtitle(): string {
+    switch (this.state.kind) {
+      case 'loading':
+      case 'loadError':
+        return '';
+      case 'disabled':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.disabled.subtitle');
+      case 'failed':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.failed.subtitle');
+      case 'running':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.running.subtitle');
+      case 'scheduled':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.scheduled.subtitle', {
+          start: this.state.windowStart,
+          end: this.state.windowEnd
+        });
+      case 'noSchedule':
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.noSchedule.subtitle');
+    }
+  }
+
+  formatRelativeTime(targetMs: number): string {
+    const diffMs = targetMs - Date.now();
+    const diffMin = Math.round(diffMs / 60_000);
+    const rtf = new Intl.RelativeTimeFormat(this.translateSvc.locale, { numeric: 'auto' });
+    if (Math.abs(diffMin) >= 60) {
+      return rtf.format(Math.round(diffMin / 60), 'hour');
+    }
+    return rtf.format(diffMin, 'minute');
+  }
+
+
+  onCleanupNow(): void {
+    this.showConfirm = true;
+    this.cdr.markForCheck();
+  }
+
+  onCancelConfirm(): void {
+    this.showConfirm = false;
+    this.cdr.markForCheck();
+  }
+
+  onConfirmCleanup(): void {
+    this.showConfirm = false;
+    this.actionError = '';
+    this.cdr.markForCheck();
+
+    this.svc.triggerCleanup()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => { this.refresh$.next(); },
+        error: (err: { status: number; error?: { message?: string } }) => {
+          if (err.status === 403) {
+            this.actionError = this.translateSvc.instant('cockpit.historyCleanup.cleanup.error.403');
+          } else {
+            this.actionError = err.error?.message
+              || this.translateSvc.instant('cockpit.historyCleanup.cleanup.error.generic');
+          }
+          this.cdr.markForCheck();
+        }
+      });
+  }
+
+  dismissActionError(): void {
+    this.actionError = '';
+    this.cdr.markForCheck();
+  }
+
+
+  onRetry(): void {
+    if (this.state.kind !== 'failed') return;
+    const jobs = this.state.jobs;
+    this.actionError = '';
+    this.cdr.markForCheck();
+
+    forkJoin(
+      jobs.map(j => this.svc.setJobRetries(j.id, 1).pipe(
+        map(() => true as const),
+        catchError(() => of(false as const))
+      ))
+    ).pipe(takeUntilDestroyed(this.destroyRef))
+     .subscribe(results => {
+       if (results.some(r => !r)) {
+         this.actionError = this.translateSvc.instant('cockpit.historyCleanup.cleanup.retry.error');
+         this.cdr.markForCheck();
+       }
+       this.refresh$.next();
+     });
+  }
+
+
+  onDetailsToggle(jobId: string, event: Event): void {
+    if ((event.target as HTMLDetailsElement).open) {
+      this.loadStackTrace(jobId);
+    }
+  }
+
+  private loadStackTrace(jobId: string): void {
+    if (this.stackTrace[jobId] !== undefined) return;
+    this.stackTrace[jobId] = 'loading';
+    this.cdr.markForCheck();
+
+    this.svc.getJobStacktrace(jobId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: trace => { this.stackTrace[jobId] = trace; this.cdr.markForCheck(); },
+        error: () => { this.stackTrace[jobId] = 'error'; this.cdr.markForCheck(); }
+      });
+  }
+}

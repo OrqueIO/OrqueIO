@@ -1,0 +1,186 @@
+<section aria-label="{{ 'cockpit.historyCleanup.cleanableData.title' | translate }}" class="cd-card">
+
+  <!-- Card header -->
+  <div class="cd-header">
+    <div class="cd-header-text">
+      <h2 class="cd-title">{{ 'cockpit.historyCleanup.cleanableData.title' | translate }}</h2>
+      <span class="cd-subtitle">{{ 'cockpit.historyCleanup.cleanableData.subtitle' | translate }}</span>
+    </div>
+    <label class="cd-compact-label">
+      <input type="checkbox" class="cd-compact-check" [checked]="compact" (change)="onCompactChange($event)">
+      {{ 'cockpit.historyCleanup.cleanableData.compact' | translate }}
+    </label>
+  </div>
+
+  <!-- Tabs -->
+  <div role="tablist" [attr.aria-label]="'cockpit.historyCleanup.cleanableData.tabsLabel' | translate" class="cd-tablist">
+    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'process'"
+            [class.cd-tab--active]="currentTab === 'process'"
+            class="cd-tab" (click)="setTab('process')">
+      {{ 'cockpit.historyCleanup.cleanableData.tab.process' | translate }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'decision'"
+            [class.cd-tab--active]="currentTab === 'decision'"
+            class="cd-tab" (click)="setTab('decision')">
+      {{ 'cockpit.historyCleanup.cleanableData.tab.decision' | translate }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'case'"
+            [class.cd-tab--active]="currentTab === 'case'"
+            class="cd-tab" (click)="setTab('case')">
+      {{ 'cockpit.historyCleanup.cleanableData.tab.case' | translate }}
+    </button>
+    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'batch'"
+            [class.cd-tab--active]="currentTab === 'batch'"
+            class="cd-tab" (click)="setTab('batch')">
+      {{ 'cockpit.historyCleanup.cleanableData.tab.batch' | translate }}
+    </button>
+  </div>
+
+  <!-- Loading state -->
+  @if (loading) {
+    <div class="cd-state" aria-live="polite" aria-busy="true">
+      <span class="cd-spinner" aria-hidden="true"></span>
+      <span>{{ 'cockpit.historyCleanup.cleanableData.loading' | translate }}</span>
+    </div>
+  }
+
+  <!-- Error state -->
+  @if (!loading && error) {
+    <div class="cd-state cd-state--error" aria-live="polite">
+      <span>{{ 'cockpit.historyCleanup.cleanableData.error' | translate }}</span>
+      <button type="button" class="cd-retry-btn" (click)="retry()">
+        {{ 'cockpit.historyCleanup.cleanableData.retry' | translate }}
+      </button>
+    </div>
+  }
+
+  <!-- Table + footer -->
+  @if (!loading && !error) {
+    <div class="cd-table-wrap">
+      <table class="cd" [style.min-width.px]="currentTab === 'batch' ? 540 : 760">
+
+        <!-- Non-batch header -->
+        @if (currentTab !== 'batch') {
+          <thead>
+            <tr>
+              <th scope="col" class="cd-col-def">{{ defColumnLabel | translate }}</th>
+              <th scope="col" class="cd-col-ver">{{ 'cockpit.historyCleanup.cleanableData.col.version' | translate }}</th>
+              <th scope="col" class="cd-col-tenant">{{ 'cockpit.historyCleanup.cleanableData.col.tenantId' | translate }}</th>
+              <th scope="col" class="cd-col-num">
+                <span class="cd-th-sorted">
+                  {{ 'cockpit.historyCleanup.cleanableData.col.finished' | translate }}
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </span>
+              </th>
+              <th scope="col" class="cd-col-num">{{ 'cockpit.historyCleanup.cleanableData.col.cleanable' | translate }}</th>
+              <th scope="col" class="cd-col-ttl">{{ 'cockpit.historyCleanup.cleanableData.col.ttl' | translate }}</th>
+            </tr>
+          </thead>
+        }
+
+        <!-- Batch header -->
+        @if (currentTab === 'batch') {
+          <thead>
+            <tr>
+              <th scope="col" class="cd-col-batch-type">{{ 'cockpit.historyCleanup.cleanableData.col.batchType' | translate }}</th>
+              <th scope="col" class="cd-col-num">
+                <span class="cd-th-sorted">
+                  {{ 'cockpit.historyCleanup.cleanableData.col.finished' | translate }}
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </span>
+              </th>
+              <th scope="col" class="cd-col-num">{{ 'cockpit.historyCleanup.cleanableData.col.cleanable' | translate }}</th>
+              <th scope="col" class="cd-col-ttl">{{ 'cockpit.historyCleanup.cleanableData.col.ttl' | translate }}</th>
+            </tr>
+          </thead>
+        }
+
+        <!-- Data rows -->
+        @if (items.length > 0) {
+          <tbody>
+            @for (item of items; track item.id + item.version) {
+
+              @if (currentTab !== 'batch') {
+                <tr>
+                  <th scope="row" class="cd-name-cell">
+                    @if (item.routerLink) {
+                      <a [routerLink]="item.routerLink">{{ item.name }}</a>
+                    } @else {
+                      {{ item.name }}
+                    }
+                  </th>
+                  <td>{{ item.version }}</td>
+                  <td class="cd-tenant">{{ item.tenantId ?? '—' }}</td>
+                  <td class="cd-num">{{ formatNumber(item.finished) }}</td>
+                  <td class="cd-num" [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">
+                    {{ formatNumber(item.cleanable) }}
+                  </td>
+                  <td>
+                    <span class="cd-ttl-cell">
+                      <button type="button" class="cd-ttl-btn" [attr.aria-label]="item.ttlAriaLabel" (click)="onTtlClick(item, $event)">
+                        {{ item.ttlLabel }}
+                      </button>
+                      @if (item.ttl === null) {
+                        <span class="cd-badge-never">
+                          <span class="cd-badge-dot" aria-hidden="true"></span>
+                          {{ 'cockpit.historyCleanup.cleanableData.neverCleaned' | translate }}
+                        </span>
+                      }
+                    </span>
+                  </td>
+                </tr>
+              }
+
+              @if (currentTab === 'batch') {
+                <tr>
+                  <th scope="row" class="cd-name-cell">{{ item.name }}</th>
+                  <td class="cd-num">{{ formatNumber(item.finished) }}</td>
+                  <td class="cd-num" [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">
+                    {{ formatNumber(item.cleanable) }}
+                  </td>
+                  <td><span class="cd-ttl-text">{{ item.ttlLabel }}</span></td>
+                </tr>
+              }
+
+            }
+          </tbody>
+        }
+
+        <!-- Empty state -->
+        @if (items.length === 0) {
+          <tbody>
+            <tr>
+              <td [attr.colspan]="currentTab === 'batch' ? 4 : 6" class="cd-empty-cell">
+                {{ emptyMessageKey | translate }}
+              </td>
+            </tr>
+          </tbody>
+        }
+
+      </table>
+    </div>
+
+    <!-- Footer -->
+    <div class="cd-footer">
+      <span>{{ 'cockpit.historyCleanup.cleanableData.sortedBy' | translate }}</span>
+      <app-pagination
+        [current]="page"
+        [size]="pageSize"
+        [total]="totalCount"
+        [availableSizes]="pageSizes"
+        [showSizeSelector]="true"
+        (pageChange)="onPageChange($event)">
+      </app-pagination>
+    </div>
+  }
+
+</section>
+
+@if (selectedItem) {
+  <app-ttl-edit-dialog
+    [item]="selectedItem"
+    [triggerEl]="triggerEl"
+    (saved)="onDialogSaved()"
+    (closed)="onDialogClosed()">
+  </app-ttl-edit-dialog>
+}
