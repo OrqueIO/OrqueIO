@@ -439,6 +439,21 @@ describe('RemovedDataCardComponent', () => {
     expect(badges.length).toBe(4);
   });
 
+  it('chart datasets have tension: 0 (straight segments, no smoothing)', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(5))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    if (charts.length === 0) { return; }
+    for (const ds of charts[0].data.datasets) {
+      expect((ds as any).tension).toBe(0);
+    }
+  });
+
   it('segmented period control replaces old bordered toggle', async () => {
     await create({
       getMetricIntervals: vi.fn().mockReturnValue(of([])),

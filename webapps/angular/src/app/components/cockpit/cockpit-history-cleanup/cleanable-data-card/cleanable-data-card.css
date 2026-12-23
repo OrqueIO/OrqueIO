@@ -164,7 +164,7 @@
   border-radius: 12px;
   overflow: auto;
   overscroll-behavior-y: contain;
-  max-height: 520px;
+  max-height: 522px;
   margin: 0 var(--space-5) var(--space-5);
 }
 

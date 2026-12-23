@@ -313,7 +313,8 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
       fill: m.key === 'process' ? 'origin' as const : (false as const),
       borderWidth: m.borderWidth,
       pointRadius: 0,
-      tension: 0.3,
+      tension: 0,
+      cubicInterpolationMode: 'default' as const,
     }));
 
     if (this.chart && this.chart.canvas !== canvas) {
