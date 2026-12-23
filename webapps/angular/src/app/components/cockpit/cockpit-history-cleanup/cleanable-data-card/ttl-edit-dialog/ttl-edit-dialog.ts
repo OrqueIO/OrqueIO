@@ -16,10 +16,13 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { from, of } from 'rxjs';
+import { catchError, map, mergeMap, toArray } from 'rxjs/operators';
 
 import { TranslatePipe } from '../../../../../i18n/translate.pipe';
 import { TranslateService } from '../../../../../i18n/translate.service';
-import { HistoryCleanupService, DefinitionKind } from '../../history-cleanup.service';
+import { NotificationsService } from '../../../../../services/notifications.service';
+import { HistoryCleanupService, DefinitionKind, SiblingDefinition } from '../../history-cleanup.service';
 import { NormalizedItem } from '../cleanable-data-card';
 
 type TtlMode = 'clear' | 'update';
@@ -36,6 +39,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   private svc = inject(HistoryCleanupService);
   private cdr = inject(ChangeDetectorRef);
   private translateSvc = inject(TranslateService);
+  private notificationsSvc = inject(NotificationsService);
   private destroyRef = inject(DestroyRef);
 
   @Input({ required: true }) item!: NormalizedItem;
@@ -51,10 +55,25 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   touched = false;
   saving = false;
   saveError = '';
+  versions: SiblingDefinition[] = [];
+  applyToAll = false;
+  private pendingReload = false;
 
   ngOnInit(): void {
     this.mode = this.item.ttl !== null ? 'update' : 'clear';
     this.daysStr = this.item.ttl !== null ? String(this.item.ttl) : '';
+
+    if (this.item.kind !== 'batch' && this.item.key) {
+      this.svc.getSiblingDefinitions(
+        this.item.kind as DefinitionKind,
+        this.item.key,
+        this.item.tenantId
+      ).pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: defs => { this.versions = defs; this.cdr.markForCheck(); },
+        error: ()   => { this.versions = [];   this.cdr.markForCheck(); }
+      });
+    }
   }
 
   ngAfterViewInit(): void {
@@ -77,7 +96,37 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   close(): void {
+    if (this.pendingReload) {
+      this.saved.emit();
+    }
     this.closed.emit();
+  }
+
+  get showApplyToAll(): boolean {
+    return this.versions.length > 1;
+  }
+
+  get applyToAllLabel(): string {
+    return this.translateSvc.instant('cockpit.historyCleanup.ttl.dialog.applyToAll', {
+      n: String(this.versions.length),
+      name: this.item.name
+    });
+  }
+
+  get applyToAllHint(): string {
+    if (this.versions.length < 2) return '';
+    const min = this.versions[0].version;
+    const max = this.versions[this.versions.length - 1].version;
+    return this.translateSvc.instant('cockpit.historyCleanup.ttl.dialog.applyToAllHint', {
+      min: String(min),
+      max: String(max),
+      v: String(this.item.version)
+    });
+  }
+
+  onApplyToAllChange(event: Event): void {
+    this.applyToAll = (event.target as HTMLInputElement).checked;
+    this.cdr.markForCheck();
   }
 
   onModeChange(mode: TtlMode): void {
@@ -125,6 +174,10 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   get isUnchanged(): boolean {
+    if (this.applyToAll && this.showApplyToAll) {
+      const target = this.mode === 'clear' ? null : this.parsedDays;
+      return this.versions.every(v => v.historyTimeToLive === target);
+    }
     if (this.mode === 'clear') return this.item.ttl === null;
     const n = this.parsedDays;
     return n !== null && n === this.item.ttl;
@@ -143,12 +196,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   get noteText(): string {
-    if (this.item.finished > 0) {
-      return this.translateSvc.instant('cockpit.historyCleanup.ttl.dialog.noteWithFinished', {
-        finished: this.item.finished.toLocaleString(this.translateSvc.locale)
-      });
-    }
-    return this.translateSvc.instant('cockpit.historyCleanup.ttl.dialog.noteNoFinished');
+    return this.translateSvc.instant('cockpit.historyCleanup.ttl.dialog.note');
   }
 
   save(): void {
@@ -157,6 +205,14 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
       this.cdr.markForCheck();
       return;
     }
+    if (this.applyToAll && this.showApplyToAll) {
+      this.saveBulk();
+    } else {
+      this.saveSingle();
+    }
+  }
+
+  private saveSingle(): void {
     this.saving = true;
     this.saveError = '';
     this.cdr.markForCheck();
@@ -185,5 +241,53 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
          this.cdr.markForCheck();
        }
      });
+  }
+
+  private saveBulk(): void {
+    this.saving = true;
+    this.saveError = '';
+    this.pendingReload = false;
+    this.cdr.markForCheck();
+
+    const targetDays = this.parsedDays;
+    const kind = this.item.kind as DefinitionKind;
+
+    from(this.versions).pipe(
+      mergeMap(def =>
+        this.svc.updateHistoryTimeToLive(kind, def.id, targetDays).pipe(
+          map(() => ({ def, ok: true as const })),
+          catchError((e: { error?: { message?: string } }) =>
+            of({ def, ok: false as const, msg: e.error?.message ?? '' })
+          )
+        ),
+        3
+      ),
+      toArray(),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(results => {
+      const okCount = results.filter(r => r.ok).length;
+      const failed = results.filter(r => !r.ok) as { def: SiblingDefinition; ok: false; msg: string }[];
+
+      this.saving = false;
+
+      if (failed.length === 0) {
+        const msg = this.translateSvc.instant('cockpit.historyCleanup.ttl.bulkSuccess', {
+          n: String(okCount)
+        });
+        this.notificationsSvc.addSuccess(msg);
+        this.saved.emit();
+        this.closed.emit();
+      } else {
+        const failedVersions = failed.map(r => `v${r.def.version}`).join(', ');
+        const serverMsg = failed[0].msg ? ` ${failed[0].msg}` : '';
+        this.saveError = this.translateSvc.instant('cockpit.historyCleanup.ttl.partialError', {
+          ok: String(okCount),
+          n: String(this.versions.length),
+          failed: failedVersions
+        }) + serverMsg;
+        this.pendingReload = true;
+        this.cdr.markForCheck();
+      }
+    });
   }
 }

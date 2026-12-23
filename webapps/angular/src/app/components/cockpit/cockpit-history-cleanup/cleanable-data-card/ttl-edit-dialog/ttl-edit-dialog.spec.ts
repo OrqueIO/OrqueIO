@@ -6,12 +6,14 @@ import { of, throwError } from 'rxjs';
 
 import { initTestEnvironment } from '../../../../../testing/test-utils';
 import { TranslateService } from '../../../../../i18n/translate.service';
+import { NotificationsService } from '../../../../../services/notifications.service';
 import { HistoryCleanupService } from '../../history-cleanup.service';
 import { NormalizedItem } from '../cleanable-data-card';
 import { TtlEditDialogComponent } from './ttl-edit-dialog';
 
 const BASE_ITEM: NormalizedItem = {
   id: 'pid1',
+  key: 'invoice',
   definitionId: 'pid1',
   name: 'Invoice Process',
   version: 2,
@@ -39,7 +41,8 @@ describe('TtlEditDialogComponent', () => {
 
   function makeSvc() {
     return {
-      updateHistoryTimeToLive: vi.fn().mockReturnValue(of(undefined))
+      updateHistoryTimeToLive: vi.fn().mockReturnValue(of(undefined)),
+      getSiblingDefinitions: vi.fn().mockReturnValue(of([]))
     };
   }
 
@@ -57,7 +60,8 @@ describe('TtlEditDialogComponent', () => {
               params ? `${key}(${JSON.stringify(params)})` : key
           }
         },
-        { provide: HistoryCleanupService, useValue: svc }
+        { provide: HistoryCleanupService, useValue: svc },
+        { provide: NotificationsService, useValue: { addSuccess: vi.fn() } }
       ],
       schemas: [NO_ERRORS_SCHEMA]
     }).compileComponents();
@@ -415,14 +419,9 @@ describe('TtlEditDialogComponent', () => {
 
   // ── Note text ────────────────────────────────────────────────────────
 
-  it('noteText includes noteWithFinished key when finished > 0', async () => {
+  it('noteText returns the static note key', async () => {
     await create(BASE_ITEM);
-    expect(comp.noteText).toContain('noteWithFinished');
-  });
-
-  it('noteText uses noteNoFinished key when finished is 0', async () => {
-    await create(ITEM_ZERO_FINISHED);
-    expect(comp.noteText).toContain('noteNoFinished');
+    expect(comp.noteText).toContain('dialog.note');
   });
 
   // ── Subtitle ─────────────────────────────────────────────────────────
@@ -431,5 +430,107 @@ describe('TtlEditDialogComponent', () => {
     await create(BASE_ITEM);
     expect(comp.subtitle).toContain('Invoice Process');
     expect(comp.subtitle).toContain('2');
+  });
+
+
+  it('showApplyToAll is false when getSiblingDefinitions returns empty', async () => {
+    await create(BASE_ITEM);
+    expect(comp.showApplyToAll).toBe(false);
+  });
+
+  it('showApplyToAll is true when siblings count >= 2', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 60 }
+    ];
+    await create(BASE_ITEM, { getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)) });
+    expect(comp.showApplyToAll).toBe(true);
+  });
+
+  it('applyToAll checkbox is unchecked by default', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 60 }
+    ];
+    await create(BASE_ITEM, { getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)) });
+    expect(comp.applyToAll).toBe(false);
+  });
+
+  it('getSiblingDefinitions called with correct key and tenantId', async () => {
+    await create(BASE_ITEM);
+    expect(svc.getSiblingDefinitions).toHaveBeenCalledWith('process', 'invoice', null);
+  });
+
+  it('isUnchanged with applyToAll when all versions already have target value', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 90 },
+      { id: 'pid2', version: 2, historyTimeToLive: 90 }
+    ];
+    await create(BASE_ITEM, { getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)) });
+    comp.applyToAll = true;
+    comp.daysStr = '90';
+    expect(comp.isUnchanged).toBe(true);
+  });
+
+  it('not isUnchanged with applyToAll when at least one version differs', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 60 }
+    ];
+    await create(BASE_ITEM, { getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)) });
+    comp.applyToAll = true;
+    comp.daysStr = '90';
+    expect(comp.isUnchanged).toBe(false);
+  });
+
+  it('saveBulk calls updateHistoryTimeToLive for each sibling', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 30 }
+    ];
+    await create(BASE_ITEM, { getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)) });
+    comp.applyToAll = true;
+    comp.daysStr = '90';
+    comp.save();
+    expect(svc.updateHistoryTimeToLive).toHaveBeenCalledTimes(2);
+    expect(svc.updateHistoryTimeToLive).toHaveBeenCalledWith('process', 'pid1', 90);
+    expect(svc.updateHistoryTimeToLive).toHaveBeenCalledWith('process', 'pid2', 90);
+  });
+
+  it('saveBulk full success emits saved and closed', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 60 }
+    ];
+    await create(BASE_ITEM, { getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)) });
+    const savedSpy = vi.spyOn(comp.saved, 'emit');
+    const closedSpy = vi.spyOn(comp.closed, 'emit');
+    comp.applyToAll = true;
+    comp.daysStr = '90';
+    comp.save();
+    expect(savedSpy).toHaveBeenCalledTimes(1);
+    expect(closedSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('saveBulk partial failure sets saveError and does not emit closed', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 30 }
+    ];
+    let callCount = 0;
+    const mockUpdate = vi.fn().mockImplementation(() => {
+      callCount++;
+      return callCount === 1 ? of(undefined) : throwError(() => ({ status: 500, error: { message: 'server fail' } }));
+    });
+    await create(BASE_ITEM, {
+      getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)),
+      updateHistoryTimeToLive: mockUpdate
+    });
+    const closedSpy = vi.spyOn(comp.closed, 'emit');
+    comp.applyToAll = true;
+    comp.daysStr = '90';
+    comp.save();
+    expect(comp.saveError).toBeTruthy();
+    expect(closedSpy).not.toHaveBeenCalled();
   });
 });

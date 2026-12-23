@@ -126,6 +126,7 @@ export class CleanupStatusCardComponent implements OnInit {
   showConfirm = false;
   actionError = '';
   stackTrace: Record<string, string | 'loading' | 'error'> = {};
+  private rawConfig: HistoryCleanupConfiguration | null = null;
 
   private wasRunning = false;
   private readonly poll$ = new Subject<void>();
@@ -161,7 +162,10 @@ export class CleanupStatusCardComponent implements OnInit {
       config: this.svc.getCleanupConfiguration(),
       jobs: this.svc.getCleanupJobs()
     }).pipe(
-      map(({ config, jobs }) => computeCleanupState(config, jobs, new Date())),
+      map(({ config, jobs }) => {
+        this.rawConfig = config;
+        return computeCleanupState(config, jobs, new Date());
+      }),
       catchError(() => of<CleanupState>({ kind: 'loadError' }))
     );
   }
@@ -233,6 +237,39 @@ export class CleanupStatusCardComponent implements OnInit {
       case 'noSchedule':
         return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.noSchedule.subtitle');
     }
+  }
+
+  get stateBadgeKey(): string {
+    switch (this.state.kind) {
+      case 'loading':
+      case 'loadError':
+        return '';
+      case 'disabled':
+        return 'cockpit.historyCleanup.cleanup.state.badge.disabled';
+      case 'failed':
+        return 'cockpit.historyCleanup.cleanup.state.badge.failed';
+      case 'running':
+        return 'cockpit.historyCleanup.cleanup.state.badge.running';
+      case 'scheduled':
+        return 'cockpit.historyCleanup.cleanup.state.badge.scheduled';
+      case 'noSchedule':
+        return 'cockpit.historyCleanup.cleanup.state.badge.manualOnly';
+    }
+  }
+
+  get cleanupWindowLine(): string {
+    if (this.state.kind === 'loading' || this.state.kind === 'loadError' || !this.rawConfig) return '';
+    const windowStr = (this.rawConfig.batchWindowStartTime && this.rawConfig.batchWindowEndTime)
+      ? `${formatWindowTime(this.rawConfig.batchWindowStartTime)} – ${formatWindowTime(this.rawConfig.batchWindowEndTime)}`
+      : this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.windowNotConfigured');
+    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.window', { window: windowStr });
+  }
+
+  get cleanupEnabledLine(): string {
+    if (this.state.kind === 'loading' || this.state.kind === 'loadError' || !this.rawConfig) return '';
+    return this.rawConfig.enabled
+      ? this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyEnabled')
+      : this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyDisabled');
   }
 
   formatRelativeTime(targetMs: number): string {

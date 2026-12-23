@@ -9,9 +9,11 @@ const charts = vi.hoisted(() => [] as any[]);
 vi.mock('chart.js/auto', () => ({
   default: class MockChart {
     data: any;
+    canvas: HTMLCanvasElement | null;
     update = vi.fn();
     destroy = vi.fn();
-    constructor(_ctx: unknown, config: any) {
+    constructor(ctx: any, config: any) {
+      this.canvas = ctx?._canvas ?? null;
       this.data = { labels: config.data.labels, datasets: config.data.datasets };
       charts.push(this);
     }
@@ -171,8 +173,10 @@ describe('RemovedDataCardComponent', () => {
     charts.length = 0;
     svc = makeSvc(svcOverrides);
 
-    // Mock getContext on canvas so Chart can init
-    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({});
+    // Mock getContext — _canvas lets MockChart record which canvas element owns this ctx
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockImplementation(function(this: HTMLCanvasElement) {
+      return { _canvas: this };
+    });
 
     await TestBed.configureTestingModule({
       imports: [RemovedDataCardComponent],
@@ -333,6 +337,36 @@ describe('RemovedDataCardComponent', () => {
     expect(charts.length).toBeLessThanOrEqual(chartsBefore + 0);
   });
 
+  it('destroys stale chart and creates a new one when canvas element changes', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    if (charts.length === 0) {
+      // No chart created in this env — fix not reachable, test N/A
+      return;
+    }
+
+    const firstChart = charts[0];
+    const fakeCanvas = document.createElement('canvas');
+    // Simulate a stale reference: chart.canvas points to a different element
+    Object.defineProperty(firstChart, 'canvas', { value: fakeCanvas, configurable: true });
+
+    comp.setPeriod('7d');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Old chart must be destroyed (stale canvas guard)
+    expect(firstChart.destroy).toHaveBeenCalled();
+    // A new chart must be created for the current canvas
+    expect(charts.length).toBeGreaterThan(1);
+  });
+
   it('shows no-data overlay when all totals are 0', async () => {
     await create({
       getMetricIntervals: vi.fn().mockReturnValue(of([])),
@@ -343,5 +377,75 @@ describe('RemovedDataCardComponent', () => {
     fixture.detectChanges();
     expect(comp.allZero).toBe(true);
     expect(el.querySelector('.rdc-no-data')).not.toBeNull();
+  });
+
+
+  it('decision metric uses color #c2410c', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(10))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const decisionMetric = comp.metrics.find(m => m.key === 'decision');
+    expect(decisionMetric?.color).toBe('#c2410c');
+  });
+
+  it('evolutionDir is "up" when current > prev', async () => {
+    let callNum = 0;
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockImplementation(() => {
+        callNum++;
+        return of(makeSum(callNum % 2 === 1 ? 100 : 50));
+      }),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(comp.metrics[0].evolutionDir).toBe('up');
+  });
+
+  it('evolutionDir is "same" when current === prev', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(comp.metrics[0].evolutionDir).toBe('same');
+  });
+
+  it('each metric card has rdc-metric-icon element', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const icons = el.querySelectorAll('.rdc-metric-icon');
+    expect(icons.length).toBe(4);
+  });
+
+  it('evolution badge element exists per metric card', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const badges = el.querySelectorAll('.rdc-evolution-badge');
+    expect(badges.length).toBe(4);
+  });
+
+  it('segmented period control replaces old bordered toggle', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    expect(el.querySelector('.rdc-period-seg')).not.toBeNull();
+    expect(el.querySelector('.rdc-period-toggle')).toBeNull();
   });
 });

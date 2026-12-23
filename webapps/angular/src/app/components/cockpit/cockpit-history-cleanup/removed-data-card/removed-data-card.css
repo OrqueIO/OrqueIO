@@ -37,35 +37,33 @@
   margin: 0;
 }
 
-/* Period toggle */
-.rdc-period-toggle {
+/* Period toggle — segmented control */
+.rdc-period-seg {
   display: flex;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  overflow: hidden;
-  height: 44px;
+  background: #f1f5f9;
+  border-radius: 10px;
+  padding: 4px;
+  gap: 2px;
 }
 
 .rdc-period-btn {
   padding: 0 14px;
   border: none;
-  border-left: 1px solid #e5e7eb;
-  background: #fff;
+  background: transparent;
   color: #374151;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  height: 100%;
+  height: 36px;
+  border-radius: 7px;
   white-space: nowrap;
-}
-
-.rdc-period-btn:first-child {
-  border-left: none;
+  transition: background 0.15s, box-shadow 0.15s, color 0.15s, font-weight 0.15s;
 }
 
 .rdc-period-btn--active {
-  background: #eaf1fe;
-  color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.08);
+  color: #0f172a;
   font-weight: 600;
 }
 
@@ -77,55 +75,67 @@
 }
 
 .rdc-metric-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 10px;
-  padding: 14px 16px;
+  border: 1px solid #e8ebf0;
+  border-radius: 14px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
 }
 
-.rdc-metric-label-row {
+.rdc-metric-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
-.rdc-dot {
-  display: inline-block;
-  width: 10px;
-  height: 3px;
-  border-radius: 2px;
+.rdc-metric-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
 .rdc-metric-label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  text-transform: uppercase;
-  color: #4b5563;
-  letter-spacing: 0.04em;
+  color: #475569;
 }
 
-.rdc-metric-value-row {
+.rdc-metric-bottom {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .rdc-metric-total {
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
-  color: #111827;
+  color: #0f172a;
   line-height: 1;
 }
 
-.rdc-metric-evolution {
-  font-size: 13px;
-  color: #4b5563;
+.rdc-evolution-badge {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: #f1f5f9;
+  color: #475569;
+  white-space: nowrap;
 }
 
 /* Chart */
+.rdc-chart-frame {
+  border: 1px solid #e8ebf0;
+  border-radius: 12px;
+  padding: 16px;
+}
+
 .rdc-chart-area {
   position: relative;
   height: 200px;

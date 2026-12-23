@@ -37,9 +37,11 @@ export interface MetricData {
   key: 'process' | 'decision' | 'case' | 'batch';
   labelKey: string;
   color: string;
+  iconBg: string;
   borderWidth: number;
   total: number;
   evolution: string;
+  evolutionDir: 'up' | 'down' | 'same';
   points: number[];
 }
 
@@ -58,9 +60,16 @@ const METRIC_NAMES: Record<'process' | 'decision' | 'case' | 'batch', string> = 
 
 const COLORS: Record<'process' | 'decision' | 'case' | 'batch', string> = {
   process:  '#2563eb',
-  decision: '#ea7a1a',
+  decision: '#c2410c',
   case:     '#15803d',
   batch:    '#334155',
+};
+
+const ICON_BG: Record<'process' | 'decision' | 'case' | 'batch', string> = {
+  process:  '#eaf1fe',
+  decision: '#fff1e6',
+  case:     '#ecfdf3',
+  batch:    '#f1f5f9',
 };
 
 export function getPeriodConfig(key: PeriodKey, now: number): {
@@ -235,9 +244,11 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
         key,
         labelKey: `cockpit.historyCleanup.removedData.metric.${key}`,
         color: COLORS[key],
+        iconBg: ICON_BG[key],
         borderWidth: key === 'process' ? 2.5 : 2,
         total: sum.result,
         evolution: computeEvolution(sum.result, prev.result, periodLabel, (k, p) => this.translate.instant(k, p)),
+        evolutionDir: sum.result > prev.result ? 'up' : sum.result < prev.result ? 'down' : 'same',
         points: aggregateToPoints(intervals, cfg.firstBucketMs, cfg.intervalSec, periodCfg.points),
       });
 
@@ -298,12 +309,17 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
       label: this.translate.instant(m.labelKey),
       data: m.points,
       borderColor: m.color,
-      backgroundColor: 'transparent',
-      fill: false,
+      backgroundColor: m.key === 'process' ? 'rgba(37,99,235,0.08)' : 'transparent',
+      fill: m.key === 'process' ? 'origin' as const : (false as const),
       borderWidth: m.borderWidth,
       pointRadius: 0,
       tension: 0.3,
     }));
+
+    if (this.chart && this.chart.canvas !== canvas) {
+      this.chart.destroy();
+      this.chart = null;
+    }
 
     if (this.chart) {
       this.chart.data.labels = labels;
@@ -338,7 +354,7 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
           y: {
             border: { display: false },
             beginAtZero: true,
-            grid: { color: '#f3f4f6' },
+            grid: { color: '#eef1f5' },
             ticks: {
               count: 3,
               precision: 0,

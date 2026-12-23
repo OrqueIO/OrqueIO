@@ -97,6 +97,19 @@
         }
       </div>
 
+      <!-- Apply to all versions -->
+      @if (showApplyToAll) {
+        <div class="ttl-apply-all">
+          <label class="ttl-apply-all-label">
+            <input type="checkbox" class="ttl-apply-all-check"
+              [checked]="applyToAll"
+              (change)="onApplyToAllChange($event)">
+            <span class="ttl-apply-all-text">{{ applyToAllLabel }}</span>
+          </label>
+          <span class="ttl-apply-all-hint">{{ applyToAllHint }}</span>
+        </div>
+      }
+
       <!-- Note -->
       <div class="ttl-note">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" aria-hidden="true" class="ttl-note-icon">

@@ -3,23 +3,24 @@ import {
   ChangeDetectorRef,
   Component,
   DestroyRef,
+  ElementRef,
   EventEmitter,
   Input,
   OnChanges,
   OnInit,
   Output,
   SimpleChanges,
+  ViewChild,
   inject
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { EMPTY, Observable, Subject, forkJoin } from 'rxjs';
+import { EMPTY, Observable, Subject, forkJoin, of } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
 import { TranslatePipe } from '../../../../i18n/translate.pipe';
 import { TranslateService } from '../../../../i18n/translate.service';
-import { PaginationComponent, PageChangeEvent } from '../../../../shared/pagination/pagination';
 import {
   HistoryCleanupService,
   CleanableProcessInstanceReportItem,
@@ -33,6 +34,7 @@ export type TabKey = 'process' | 'decision' | 'case' | 'batch';
 
 export interface NormalizedItem {
   id: string;
+  key: string;
   name: string;
   version?: number;
   tenantId?: string | null;
@@ -54,7 +56,7 @@ interface PageResult {
 @Component({
   selector: 'app-cleanable-data-card',
   standalone: true,
-  imports: [CommonModule, RouterModule, TranslatePipe, PaginationComponent, TtlEditDialogComponent],
+  imports: [CommonModule, RouterModule, TranslatePipe, TtlEditDialogComponent],
   templateUrl: './cleanable-data-card.html',
   styleUrl: './cleanable-data-card.css',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -65,21 +67,25 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
   private translateSvc = inject(TranslateService);
   private destroyRef = inject(DestroyRef);
 
+  @ViewChild('tableContainer') tableContainerRef?: ElementRef<HTMLDivElement>;
+
   @Input() compact = true;
   @Input() reloadToken = 0;
   @Output() ttlClick = new EventEmitter<NormalizedItem>();
 
   currentTab: TabKey = 'process';
+  sortOrder: 'asc' | 'desc' = 'desc';
   selectedItem: NormalizedItem | null = null;
   triggerEl: HTMLElement | null = null;
   page = 1;
-  pageSize = 25;
-  readonly pageSizes = [10, 25, 50, 100];
+  pageSize = 20;
+  readonly pageSizes = [10, 20, 50, 100];
 
   loading = false;
   error = false;
   items: NormalizedItem[] = [];
   totalCount = 0;
+  tabCounts: Partial<Record<TabKey, number>> = {};
 
   private reload$ = new Subject<void>();
 
@@ -89,6 +95,14 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
   get footerEnd(): number {
     return Math.min(this.page * this.pageSize, this.totalCount);
+  }
+
+  get hasTenant(): boolean {
+    return this.items.some(i => !!i.tenantId);
+  }
+
+  get totalPages(): number {
+    return this.pageSize > 0 ? Math.ceil(this.totalCount / this.pageSize) : 1;
   }
 
   get defColumnLabel(): string {
@@ -141,6 +155,30 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
       this.cdr.markForCheck();
     });
 
+    this.reload$.pipe(
+      switchMap(() =>
+        forkJoin({
+          process:  this.svc.getCleanableProcessReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
+          decision: this.svc.getCleanableDecisionReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
+          case:     this.svc.getCleanableCaseReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
+          batch:    this.svc.getCleanableBatchReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
+        })
+      ),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(counts => {
+      this.tabCounts = { process: counts.process.count, decision: counts.decision.count, case: counts.case.count, batch: counts.batch.count };
+      this.cdr.markForCheck();
+    });
+
+    this.reload$.next();
+  }
+
+  toggleSort(): void {
+    this.sortOrder = this.sortOrder === 'desc' ? 'asc' : 'desc';
+    this.page = 1;
+    if (this.tableContainerRef) {
+      this.tableContainerRef.nativeElement.scrollTop = 0;
+    }
     this.reload$.next();
   }
 
@@ -156,10 +194,23 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     this.reload$.next();
   }
 
-  onPageChange(e: PageChangeEvent): void {
-    this.page = e.current;
-    this.pageSize = e.size;
+  onPrevPage(): void {
+    this.page--;
     this.reload$.next();
+  }
+
+  onNextPage(): void {
+    this.page++;
+    this.reload$.next();
+  }
+
+  onPageSizeChange(event: Event): void {
+    const v = +(event.target as HTMLSelectElement).value;
+    if (this.pageSizes.includes(v)) {
+      this.pageSize = v;
+      this.page = 1;
+      this.reload$.next();
+    }
   }
 
   onTtlClick(item: NormalizedItem, event: MouseEvent): void {
@@ -187,14 +238,20 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     return n.toLocaleString(this.translateSvc.locale);
   }
 
+  cleanableBarWidth(item: NormalizedItem): number {
+    if (item.cleanable === 0) return 0;
+    if (item.finished === 0) return 100;
+    return Math.max(2, Math.min(100, Math.round((item.cleanable / item.finished) * 100)));
+  }
+
   private loadPage(): Observable<PageResult> {
-    const { compact, page, pageSize } = this;
+    const { compact, page, pageSize, sortOrder } = this;
     const firstResult = (page - 1) * pageSize;
 
     switch (this.currentTab) {
       case 'process':
         return forkJoin({
-          items: this.svc.getCleanableProcessReport(compact, firstResult, pageSize),
+          items: this.svc.getCleanableProcessReport(compact, firstResult, pageSize, sortOrder),
           count: this.svc.getCleanableProcessReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeProcess(i)),
@@ -203,7 +260,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
       case 'decision':
         return forkJoin({
-          items: this.svc.getCleanableDecisionReport(compact, firstResult, pageSize),
+          items: this.svc.getCleanableDecisionReport(compact, firstResult, pageSize, sortOrder),
           count: this.svc.getCleanableDecisionReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeDecision(i)),
@@ -212,7 +269,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
       case 'case':
         return forkJoin({
-          items: this.svc.getCleanableCaseReport(compact, firstResult, pageSize),
+          items: this.svc.getCleanableCaseReport(compact, firstResult, pageSize, sortOrder),
           count: this.svc.getCleanableCaseReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeCase(i)),
@@ -221,7 +278,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
       case 'batch':
         return forkJoin({
-          items: this.svc.getCleanableBatchReport(compact, firstResult, pageSize),
+          items: this.svc.getCleanableBatchReport(compact, firstResult, pageSize, sortOrder),
           count: this.svc.getCleanableBatchReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeBatch(i)),
@@ -241,6 +298,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     const label = this.ttlLabel(item.historyTimeToLive);
     return {
       id: item.processDefinitionId,
+      key: item.processDefinitionKey,
       name,
       version: item.processDefinitionVersion,
       tenantId: item.tenantId,
@@ -264,6 +322,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     const label = this.ttlLabel(item.historyTimeToLive);
     return {
       id: item.decisionDefinitionId,
+      key: item.decisionDefinitionKey,
       name,
       version: item.decisionDefinitionVersion,
       tenantId: item.tenantId,
@@ -287,6 +346,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     const label = this.ttlLabel(item.historyTimeToLive);
     return {
       id: item.caseDefinitionId,
+      key: item.caseDefinitionKey,
       name,
       version: item.caseDefinitionVersion,
       tenantId: item.tenantId,
@@ -310,6 +370,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     const label = this.ttlLabel(item.historyTimeToLive);
     return {
       id: item.batchType,
+      key: item.batchType,
       name: this.translateSvc.instant(typeKey),
       finished: item.finishedBatchCount,
       cleanable: item.cleanableBatchCount,

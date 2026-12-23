@@ -588,4 +588,106 @@ describe('CleanupStatusCardComponent', () => {
     expect(comp.scheduledWindowStart).toBe('23:00');
     expect(comp.scheduledWindowEnd).toBe('03:00');
   });
+
+
+  describe('stateBadgeKey', () => {
+    it('returns manualOnly for noSchedule', async () => {
+      await create({}, of(CFG_NO_WINDOW), of([]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('noSchedule');
+      expect(comp.stateBadgeKey).toContain('badge.manualOnly');
+    });
+
+    it('returns scheduled for scheduled state', async () => {
+      const job = makeJob({ dueDate: FUTURE_DUE });
+      await create({}, of(CFG_ENABLED), of([job]));
+      fixture.detectChanges();
+      expect(comp.stateBadgeKey).toContain('badge.scheduled');
+    });
+
+    it('returns failed for failed state', async () => {
+      const job = makeJob({ retries: 0, exceptionMessage: 'err' });
+      await create({}, of(CFG_ENABLED), of([job]));
+      fixture.detectChanges();
+      expect(comp.stateBadgeKey).toContain('badge.failed');
+    });
+
+    it('returns disabled for disabled state', async () => {
+      await create({}, of(CFG_DISABLED), of([]));
+      fixture.detectChanges();
+      expect(comp.stateBadgeKey).toContain('badge.disabled');
+    });
+
+    it('returns empty string for loading state', async () => {
+      const slow$ = new Subject<HistoryCleanupConfiguration>();
+      await create({ getCleanupConfiguration: vi.fn().mockReturnValue(slow$) });
+      expect(comp.state.kind).toBe('loading');
+      expect(comp.stateBadgeKey).toBe('');
+    });
+  });
+
+
+  describe('cleanupWindowLine', () => {
+    it('shows formatted window when configured', async () => {
+      const job = makeJob({ dueDate: FUTURE_DUE });
+      await create({}, of(CFG_ENABLED), of([job]));
+      fixture.detectChanges();
+      expect(comp.cleanupWindowLine).toContain('info.window');
+      expect(comp.cleanupWindowLine).toContain('23:00');
+      expect(comp.cleanupWindowLine).toContain('03:00');
+    });
+
+    it('shows "not configured" when no window', async () => {
+      await create({}, of(CFG_NO_WINDOW), of([]));
+      fixture.detectChanges();
+      expect(comp.cleanupWindowLine).toContain('info.window');
+      expect(comp.cleanupWindowLine).toContain('windowNotConfigured');
+    });
+
+    it('returns empty string while loading', async () => {
+      const slow$ = new Subject<HistoryCleanupConfiguration>();
+      await create({ getCleanupConfiguration: vi.fn().mockReturnValue(slow$) });
+      expect(comp.cleanupWindowLine).toBe('');
+    });
+  });
+
+
+  describe('cleanupEnabledLine', () => {
+    it('returns historyEnabled key when config.enabled=true', async () => {
+      await create({}, of(CFG_NO_WINDOW), of([]));
+      fixture.detectChanges();
+      expect(comp.cleanupEnabledLine).toContain('historyEnabled');
+    });
+
+    it('returns historyDisabled key when config.enabled=false', async () => {
+      await create({}, of(CFG_DISABLED), of([]));
+      fixture.detectChanges();
+      expect(comp.cleanupEnabledLine).toContain('historyDisabled');
+    });
+  });
+
+
+  describe('icon box state class', () => {
+    it('icon box has cs-icon-box--scheduled class in scheduled state', async () => {
+      const job = makeJob({ dueDate: FUTURE_DUE });
+      await create({}, of(CFG_ENABLED), of([job]));
+      fixture.detectChanges();
+      const box = fixture.nativeElement.querySelector('.cs-icon-box');
+      expect(box?.classList.contains('cs-icon-box--scheduled')).toBe(true);
+    });
+
+    it('icon box has cs-icon-box--disabled class in disabled state', async () => {
+      await create({}, of(CFG_DISABLED), of([]));
+      fixture.detectChanges();
+      const box = fixture.nativeElement.querySelector('.cs-icon-box');
+      expect(box?.classList.contains('cs-icon-box--disabled')).toBe(true);
+    });
+
+    it('icon box has cs-icon-box--noSchedule class in noSchedule state', async () => {
+      await create({}, of(CFG_NO_WINDOW), of([]));
+      fixture.detectChanges();
+      const box = fixture.nativeElement.querySelector('.cs-icon-box');
+      expect(box?.classList.contains('cs-icon-box--noSchedule')).toBe(true);
+    });
+  });
 });

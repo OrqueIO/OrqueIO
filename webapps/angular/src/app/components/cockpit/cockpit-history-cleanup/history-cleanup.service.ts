@@ -78,6 +78,12 @@ export interface CountResult {
 
 export type DefinitionKind = 'process' | 'decision' | 'case';
 
+export interface SiblingDefinition {
+  id: string;
+  version: number;
+  historyTimeToLive: number | null;
+}
+
 // ---- Service -------------------------------------------------------
 
 @Injectable({ providedIn: 'root' })
@@ -87,9 +93,9 @@ export class HistoryCleanupService extends AdminService {
 
   // --- Cleanable reports ---
 
-  getCleanableProcessReport(compact: boolean, firstResult: number, maxResults: number): Observable<CleanableProcessInstanceReportItem[]> {
+  getCleanableProcessReport(compact: boolean, firstResult: number, maxResults: number, sortOrder: 'asc' | 'desc' = 'desc'): Observable<CleanableProcessInstanceReportItem[]> {
     const url = `${this.historyUrl}/process-definition/cleanable-process-instance-report`
-      + `?sortBy=finished&sortOrder=desc&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
+      + `?sortBy=finished&sortOrder=${sortOrder}&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
     return this.http.get<CleanableProcessInstanceReportItem[]>(url, { withCredentials: true });
   }
 
@@ -100,9 +106,9 @@ export class HistoryCleanupService extends AdminService {
     );
   }
 
-  getCleanableDecisionReport(compact: boolean, firstResult: number, maxResults: number): Observable<CleanableDecisionInstanceReportItem[]> {
+  getCleanableDecisionReport(compact: boolean, firstResult: number, maxResults: number, sortOrder: 'asc' | 'desc' = 'desc'): Observable<CleanableDecisionInstanceReportItem[]> {
     const url = `${this.historyUrl}/decision-definition/cleanable-decision-instance-report`
-      + `?sortBy=finished&sortOrder=desc&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
+      + `?sortBy=finished&sortOrder=${sortOrder}&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
     return this.http.get<CleanableDecisionInstanceReportItem[]>(url, { withCredentials: true });
   }
 
@@ -113,9 +119,9 @@ export class HistoryCleanupService extends AdminService {
     );
   }
 
-  getCleanableCaseReport(compact: boolean, firstResult: number, maxResults: number): Observable<CleanableCaseInstanceReportItem[]> {
+  getCleanableCaseReport(compact: boolean, firstResult: number, maxResults: number, sortOrder: 'asc' | 'desc' = 'desc'): Observable<CleanableCaseInstanceReportItem[]> {
     const url = `${this.historyUrl}/case-definition/cleanable-case-instance-report`
-      + `?sortBy=finished&sortOrder=desc&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
+      + `?sortBy=finished&sortOrder=${sortOrder}&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
     return this.http.get<CleanableCaseInstanceReportItem[]>(url, { withCredentials: true });
   }
 
@@ -126,9 +132,9 @@ export class HistoryCleanupService extends AdminService {
     );
   }
 
-  getCleanableBatchReport(compact: boolean, firstResult: number, maxResults: number): Observable<CleanableBatchReportItem[]> {
+  getCleanableBatchReport(compact: boolean, firstResult: number, maxResults: number, sortOrder: 'asc' | 'desc' = 'desc'): Observable<CleanableBatchReportItem[]> {
     const url = `${this.historyUrl}/batch/cleanable-batch-report`
-      + `?sortBy=finished&sortOrder=desc&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
+      + `?sortBy=finished&sortOrder=${sortOrder}&compact=${compact}&firstResult=${firstResult}&maxResults=${maxResults}`;
     return this.http.get<CleanableBatchReportItem[]>(url, { withCredentials: true });
   }
 
@@ -174,6 +180,19 @@ export class HistoryCleanupService extends AdminService {
 
   triggerCleanup(): Observable<CleanupJob> {
     return this.post<CleanupJob>(`${this.historyUrl}/cleanup?immediatelyDue=true`, null);
+  }
+
+  // --- Sibling definitions (same key + tenant) ---
+
+  getSiblingDefinitions(kind: DefinitionKind, key: string, tenantId: string | null | undefined): Observable<SiblingDefinition[]> {
+    const segment = kind === 'process' ? 'process-definition'
+      : kind === 'decision' ? 'decision-definition'
+      : 'case-definition';
+    const tenantParam = tenantId
+      ? `&tenantIdIn=${encodeURIComponent(tenantId)}`
+      : '&withoutTenantId=true';
+    const url = `${this.engineUrl}/${segment}?key=${encodeURIComponent(key)}&sortBy=version&sortOrder=asc&maxResults=1000${tenantParam}`;
+    return this.http.get<SiblingDefinition[]>(url, { withCredentials: true });
   }
 
   // --- Update TTL ---

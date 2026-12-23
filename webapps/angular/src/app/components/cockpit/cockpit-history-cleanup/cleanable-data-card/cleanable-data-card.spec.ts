@@ -125,9 +125,9 @@ describe('CleanableDataCardComponent', () => {
     expect(tabs[3].getAttribute('aria-selected')).toBe('false');
   });
 
-  it('calls process report on init with compact=true, firstResult=0, maxResults=25', async () => {
+  it('calls process report on init with compact=true, firstResult=0, maxResults=20', async () => {
     await create();
-    expect(svc.getCleanableProcessReport).toHaveBeenCalledWith(true, 0, 25);
+    expect(svc.getCleanableProcessReport).toHaveBeenCalledWith(true, 0, 20, 'desc');
     expect(svc.getCleanableProcessReportCount).toHaveBeenCalledWith(true);
   });
 
@@ -145,7 +145,7 @@ describe('CleanableDataCardComponent', () => {
     decisionTab.click();
     fixture.detectChanges();
     expect(comp.currentTab).toBe('decision');
-    expect(svc.getCleanableDecisionReport).toHaveBeenCalledWith(true, 0, 25);
+    expect(svc.getCleanableDecisionReport).toHaveBeenCalledWith(true, 0, 20, 'desc');
   });
 
   it('tab switch resets page to 1', async () => {
@@ -200,30 +200,54 @@ describe('CleanableDataCardComponent', () => {
     fixture.detectChanges();
     expect(comp.compact).toBe(false);
     expect(comp.page).toBe(1);
-    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(false, 0, 25);
+    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(false, 0, 20, 'desc');
   });
 
 
-  it('page change triggers reload with correct firstResult', async () => {
+  it('onNextPage triggers reload with correct firstResult', async () => {
     await create();
-    comp.onPageChange({ current: 2, size: 25 });
+    comp.page = 1;
+    comp.onNextPage();
     fixture.detectChanges();
-    expect(svc.getCleanableProcessReport).toHaveBeenCalledWith(true, 25, 25);
+    expect(comp.page).toBe(2);
+    expect(svc.getCleanableProcessReport).toHaveBeenCalledWith(true, 20, 20, 'desc');
   });
 
-  it('page size change is reflected in service call', async () => {
+  it('onPrevPage decrements page and reloads', async () => {
     await create();
-    comp.onPageChange({ current: 1, size: 50 });
-    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(true, 0, 50);
+    comp.page = 3;
+    comp.onPrevPage();
+    fixture.detectChanges();
+    expect(comp.page).toBe(2);
+    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(true, 20, 20, 'desc');
+  });
+
+  it('onPageSizeChange resets page and reloads', async () => {
+    await create();
+    comp.onPageSizeChange({ target: { value: '50' } } as unknown as Event);
+    expect(comp.pageSize).toBe(50);
+    expect(comp.page).toBe(1);
+    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(true, 0, 50, 'desc');
   });
 
   it('footerStart/footerEnd reflect current page', async () => {
     await create();
     comp.page = 1;
-    comp.pageSize = 25;
+    comp.pageSize = 20;
     comp.totalCount = 100;
     expect(comp.footerStart).toBe(1);
-    expect(comp.footerEnd).toBe(25);
+    expect(comp.footerEnd).toBe(20);
+  });
+
+  it('totalPages is correct', async () => {
+    await create();
+    comp.totalCount = 100;
+    comp.pageSize = 20;
+    expect(comp.totalPages).toBe(5);
+    comp.totalCount = 101;
+    expect(comp.totalPages).toBe(6);
+    comp.totalCount = 0;
+    expect(comp.totalPages).toBe(0);
   });
 
   it('footerStart is 0 when totalCount is 0', async () => {
@@ -234,16 +258,16 @@ describe('CleanableDataCardComponent', () => {
   });
 
 
-  it('renders TTL button with underline style for process row', async () => {
+  it('renders Edit TTL button in Actions column', async () => {
     await create();
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    expect(ttlBtn).not.toBeNull();
+    const actionBtn = el.querySelector('.cd-action-btn') as HTMLButtonElement;
+    expect(actionBtn).not.toBeNull();
   });
 
-  it('TTL button has aria-label from normalizeProcess', async () => {
+  it('Edit TTL button has aria-label from normalizeProcess', async () => {
     await create();
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    expect(ttlBtn.getAttribute('aria-label')).toContain('Invoice Process');
+    const actionBtn = el.querySelector('.cd-action-btn') as HTMLButtonElement;
+    expect(actionBtn.getAttribute('aria-label')).toContain('Invoice Process');
   });
 
   it('shows Never cleaned badge when TTL is null', async () => {
@@ -255,13 +279,13 @@ describe('CleanableDataCardComponent', () => {
     expect(badge).not.toBeNull();
   });
 
-  it('TTL button shows "Not set" key when TTL is null', async () => {
+  it('shows only the badge (no pill) when TTL is null', async () => {
     await create({
       getCleanableProcessReport: vi.fn().mockReturnValue(of([PROCESS_NO_TTL])),
       getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 1 }))
     });
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    expect(ttlBtn.textContent?.trim()).toContain('cockpit.historyCleanup.ttl.notSet');
+    expect(el.querySelector('.cd-badge-never')).not.toBeNull();
+    expect(el.querySelector('.cd-ttl-pill')).toBeNull();
   });
 
   it('no Never cleaned badge when TTL is set', async () => {
@@ -284,6 +308,34 @@ describe('CleanableDataCardComponent', () => {
     fixture.detectChanges();
     const tenantCells = el.querySelectorAll('td.cd-tenant');
     expect(tenantCells[0].textContent?.trim()).toBe('tenant-a');
+  });
+
+  it('hasTenant is false when no row has a tenantId (process)', async () => {
+    await create();
+    expect(comp.hasTenant).toBe(false);
+  });
+
+  it('hasTenant is true when at least one row has a tenantId (decision)', async () => {
+    await create();
+    const decisionTab = el.querySelectorAll('[role="tab"]')[1] as HTMLElement;
+    decisionTab.click();
+    fixture.detectChanges();
+    expect(comp.hasTenant).toBe(true);
+  });
+
+  it('tenant column hidden (display:none) when no row has tenantId', async () => {
+    await create();
+    const tenantTh = el.querySelector('th.cd-col-tenant') as HTMLElement;
+    expect(tenantTh?.style.display).toBe('none');
+  });
+
+  it('tenant column visible when decision tab has tenantId', async () => {
+    await create();
+    const decisionTab = el.querySelectorAll('[role="tab"]')[1] as HTMLElement;
+    decisionTab.click();
+    fixture.detectChanges();
+    const tenantTh = el.querySelector('th.cd-col-tenant') as HTMLElement;
+    expect(tenantTh?.style.display).toBe('');
   });
 
 
@@ -320,9 +372,9 @@ describe('CleanableDataCardComponent', () => {
     const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
     batchTab.click();
     fixture.detectChanges();
-    const ttlBtn = el.querySelector('.cd-ttl-btn');
+    const actionBtn = el.querySelector('.cd-action-btn');
     const ttlText = el.querySelector('.cd-ttl-text');
-    expect(ttlBtn).toBeNull();
+    expect(actionBtn).toBeNull();
     expect(ttlText).not.toBeNull();
   });
 
@@ -393,12 +445,12 @@ describe('CleanableDataCardComponent', () => {
   });
 
 
-  it('clicking TTL button emits ttlClick event', async () => {
+  it('clicking Edit TTL button emits ttlClick event', async () => {
     await create();
     const emitted: unknown[] = [];
     comp.ttlClick.subscribe(v => emitted.push(v));
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    ttlBtn.click();
+    const actionBtn = el.querySelector('.cd-action-btn') as HTMLButtonElement;
+    actionBtn.click();
     expect(emitted.length).toBe(1);
     expect((emitted[0] as { kind: string }).kind).toBe('process');
   });
@@ -415,29 +467,29 @@ describe('CleanableDataCardComponent', () => {
   });
 
 
-  it('clicking TTL button (process) sets selectedItem', async () => {
+  it('clicking Edit TTL button (process) sets selectedItem', async () => {
     await create();
     expect(comp.selectedItem).toBeNull();
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    ttlBtn.click();
+    const actionBtn = el.querySelector('.cd-action-btn') as HTMLButtonElement;
+    actionBtn.click();
     expect(comp.selectedItem).not.toBeNull();
     expect(comp.selectedItem?.kind).toBe('process');
   });
 
-  it('clicking TTL button (decision) sets selectedItem with kind=decision', async () => {
+  it('clicking Edit TTL button (decision) sets selectedItem with kind=decision', async () => {
     await create();
     const decisionTab = el.querySelectorAll('[role="tab"]')[1] as HTMLElement;
     decisionTab.click();
     fixture.detectChanges();
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    ttlBtn.click();
+    const actionBtn = el.querySelector('.cd-action-btn') as HTMLButtonElement;
+    actionBtn.click();
     expect(comp.selectedItem?.kind).toBe('decision');
   });
 
   it('onDialogClosed clears selectedItem', async () => {
     await create();
-    const ttlBtn = el.querySelector('.cd-ttl-btn') as HTMLButtonElement;
-    ttlBtn.click();
+    const actionBtn = el.querySelector('.cd-action-btn') as HTMLButtonElement;
+    actionBtn.click();
     expect(comp.selectedItem).not.toBeNull();
     comp.onDialogClosed();
     expect(comp.selectedItem).toBeNull();
@@ -447,19 +499,124 @@ describe('CleanableDataCardComponent', () => {
   it('onDialogSaved triggers reload preserving current page', async () => {
     await create();
     comp.page = 2;
-    comp.pageSize = 25;
+    comp.pageSize = 20;
     svc.getCleanableProcessReport.mockReturnValue(of([PROCESS_ITEM]));
     comp.onDialogSaved();
     fixture.detectChanges();
-    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(true, 25, 25);
+    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(true, 20, 20, 'desc');
   });
 
-  it('batch tab has no TTL button (read-only)', async () => {
+  it('renders toolbar with results info when data is loaded', async () => {
+    await create();
+    expect(el.querySelector('.cd-toolbar')).not.toBeNull();
+    expect(el.querySelector('.cd-results-info')).not.toBeNull();
+    expect(el.querySelector('.page-size-selector')).not.toBeNull();
+  });
+
+  it('does not render old footer element', async () => {
+    await create();
+    expect(el.querySelector('.cd-footer')).toBeNull();
+  });
+
+  it('batch tab has no Edit TTL button', async () => {
     await create();
     const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
     batchTab.click();
     fixture.detectChanges();
-    expect(el.querySelector('.cd-ttl-btn')).toBeNull();
+    expect(el.querySelector('.cd-action-btn')).toBeNull();
     expect(el.querySelector('.cd-ttl-text')).not.toBeNull();
+  });
+
+
+  it('action button label is "action.edit" key (not editTtl)', async () => {
+    await create();
+    const btn = el.querySelector('.cd-action-btn') as HTMLElement;
+    expect(btn.textContent).toContain('action.edit');
+    expect(btn.textContent).not.toContain('editTtl');
+  });
+
+  it('version badge is shown for process items', async () => {
+    await create();
+    const badge = el.querySelector('.cd-version-badge');
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent?.trim()).toContain('v2');
+  });
+
+  it('definition key element is not rendered', async () => {
+    await create();
+    expect(el.querySelector('.cd-def-key')).toBeNull();
+  });
+
+  it('sortOrder defaults to desc', async () => {
+    await create();
+    expect(comp.sortOrder).toBe('desc');
+    const finishedTh = el.querySelector('th[aria-sort]');
+    expect(finishedTh?.getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('toggleSort flips sortOrder from desc to asc and reloads page 1', async () => {
+    await create();
+    comp.page = 2;
+    comp.toggleSort();
+    fixture.detectChanges();
+    expect(comp.sortOrder).toBe('asc');
+    expect(comp.page).toBe(1);
+    expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(true, 0, 20, 'asc');
+  });
+
+  it('toggleSort twice returns to desc', async () => {
+    await create();
+    comp.toggleSort();
+    comp.toggleSort();
+    expect(comp.sortOrder).toBe('desc');
+  });
+
+  it('aria-sort reflects asc after toggleSort', async () => {
+    await create();
+    comp.toggleSort();
+    fixture.detectChanges();
+    const finishedTh = el.querySelector('th[aria-sort]');
+    expect(finishedTh?.getAttribute('aria-sort')).toBe('ascending');
+  });
+
+  it('neverCleaned badge text includes ttlLabel and neverCleaned key', async () => {
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(of([PROCESS_NO_TTL])),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 1 }))
+    });
+    const badge = el.querySelector('.cd-badge-never');
+    expect(badge?.textContent).toContain('ttl.notSet');
+    expect(badge?.textContent).toContain('neverCleaned');
+  });
+
+  it('TTL pill is shown when TTL is set', async () => {
+    await create();
+    expect(el.querySelector('.cd-ttl-pill')).not.toBeNull();
+  });
+
+  it('cleanable bar fill element exists in cleanable cell', async () => {
+    await create();
+    expect(el.querySelector('.cd-cleanable-bar')).not.toBeNull();
+    expect(el.querySelector('.cd-cleanable-fill')).not.toBeNull();
+  });
+
+  it('cleanableBarWidth returns 0 when cleanable is 0', async () => {
+    await create();
+    const item = comp.items[0];
+    const zeroItem = { ...item, cleanable: 0 };
+    expect(comp.cleanableBarWidth(zeroItem)).toBe(0);
+  });
+
+  it('cleanableBarWidth returns at least 2 when cleanable > 0', async () => {
+    await create();
+    const item = comp.items[0];
+    expect(comp.cleanableBarWidth(item)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('tab badge appears after tabCounts are loaded', async () => {
+    await create();
+    fixture.detectChanges();
+    const badges = el.querySelectorAll('.cd-tab-badge');
+    expect(badges.length).toBeGreaterThan(0);
   });
 });

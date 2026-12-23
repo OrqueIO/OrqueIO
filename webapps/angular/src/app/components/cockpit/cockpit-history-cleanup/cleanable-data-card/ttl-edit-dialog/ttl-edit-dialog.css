@@ -263,6 +263,43 @@
   color: #dc2626;
 }
 
+/* ── Apply to all ────────────────────────────────────────────────────── */
+
+.ttl-apply-all {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+}
+
+.ttl-apply-all-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+  cursor: pointer;
+}
+
+.ttl-apply-all-check {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ttl-apply-all-hint {
+  font-size: 13px;
+  color: #4b5563;
+  line-height: 1.4;
+  padding-left: 26px;
+}
+
 /* ── Info note ───────────────────────────────────────────────────────── */
 
 .ttl-note {

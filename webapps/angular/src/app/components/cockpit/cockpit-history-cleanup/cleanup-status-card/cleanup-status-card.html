@@ -29,42 +29,66 @@
 
       <!-- Icon -->
       <span class="cs-icon-box cs-icon-box--{{ state.kind }}" aria-hidden="true">
-        @if (state.kind === 'disabled' || state.kind === 'noSchedule') {
-          @if (state.kind === 'disabled') {
-            <!-- Slash circle -->
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
-            </svg>
-          } @else {
-            <!-- Clock -->
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-            </svg>
-          }
+        @if (state.kind === 'disabled') {
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/><path d="M6 18L18 6"/>
+          </svg>
+        }
+        @if (state.kind === 'noSchedule') {
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="18" rx="2"/>
+            <line x1="16" y1="2" x2="16" y2="6"/>
+            <line x1="8" y1="2" x2="8" y2="6"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+            <line x1="8" y1="13" x2="16" y2="21"/>
+            <line x1="16" y1="13" x2="8" y2="21"/>
+          </svg>
         }
         @if (state.kind === 'failed') {
-          <!-- Warning triangle -->
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
-            <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+            <circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>
           </svg>
         }
         @if (state.kind === 'running') {
-          <!-- Spinner -->
-          <span class="cs-spinner" aria-hidden="true"></span>
+          <svg class="cs-rotate" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-3-6.7"/>
+          </svg>
         }
         @if (state.kind === 'scheduled') {
-          <!-- Checkmark -->
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <polyline points="20 6 9 17 4 12"/>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.8"/>
           </svg>
         }
       </span>
 
       <!-- Text -->
       <div class="cs-text">
-        <span class="cs-title">{{ stateTitle }}</span>
-        <span class="cs-subtitle">{{ stateSubtitle }}</span>
+        <div class="cs-title-row">
+          <span class="cs-title">{{ stateTitle }}</span>
+          @if (stateBadgeKey) {
+            <span class="cs-state-badge cs-state-badge--{{ state.kind }}">{{ stateBadgeKey | translate }}</span>
+          }
+        </div>
+        @if (cleanupWindowLine || cleanupEnabledLine) {
+          <div class="cs-info-rows">
+            @if (cleanupWindowLine) {
+              <span class="cs-info-row">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                </svg>
+                {{ cleanupWindowLine }}
+              </span>
+            }
+            @if (cleanupEnabledLine) {
+              <span class="cs-info-row">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"/>
+                </svg>
+                {{ cleanupEnabledLine }}
+              </span>
+            }
+          </div>
+        }
       </div>
 
       <!-- Button area -->
@@ -98,6 +122,11 @@
         </button>
       } @else {
         <button type="button" class="cs-btn" (click)="onCleanupNow()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 20L20 4"/>
+            <path d="M4 20c3 0 7-4 7-7"/>
+            <path d="M4 20c0-3 4-7 7-7"/>
+          </svg>
           {{ 'cockpit.historyCleanup.cleanup.btn.cleanUpNow' | translate }}
         </button>
       }
