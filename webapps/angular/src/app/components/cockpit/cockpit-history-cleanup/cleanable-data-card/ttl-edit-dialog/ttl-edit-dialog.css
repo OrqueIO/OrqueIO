@@ -178,13 +178,21 @@
   line-height: 1.4;
 }
 
+/* ── Radio body (wrapper for text + conditional input group) ─────────── */
+
+.ttl-radio-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+
 /* ── Input group ─────────────────────────────────────────────────────── */
 
 .ttl-input-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-left: 42px;
 }
 
 .ttl-input-label {

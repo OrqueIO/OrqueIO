@@ -41,6 +41,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   private translateSvc = inject(TranslateService);
   private notificationsSvc = inject(NotificationsService);
   private destroyRef = inject(DestroyRef);
+  private el = inject(ElementRef);
 
   @Input({ required: true }) item!: NormalizedItem;
   @Input() triggerEl: HTMLElement | null = null;
@@ -55,9 +56,11 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   touched = false;
   saving = false;
   saveError = '';
+  pasteError = '';
   versions: SiblingDefinition[] = [];
   applyToAll = false;
   private pendingReload = false;
+  private pasteErrorTimer: ReturnType<typeof setTimeout> | null = null;
 
   ngOnInit(): void {
     this.mode = this.item.ttl !== null ? 'update' : 'clear';
@@ -82,6 +85,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
 
   ngOnDestroy(): void {
     this.triggerEl?.focus();
+    this.clearPasteErrorTimer();
   }
 
   @HostListener('document:keydown.escape')
@@ -135,10 +139,55 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
       this.daysStr = String(this.item.ttl);
     }
     this.cdr.markForCheck();
+    if (mode === 'update') {
+      setTimeout(() => {
+        (this.el.nativeElement as HTMLElement)
+          .querySelector<HTMLInputElement>('#ttl-days')?.focus();
+      });
+    }
+  }
+
+  private static readonly BLOCKED_KEYS = new Set(['.', ',', 'e', 'E', '+', '-']);
+
+  onDaysKeydown(event: KeyboardEvent): void {
+    if (TtlEditDialogComponent.BLOCKED_KEYS.has(event.key)) {
+      event.preventDefault();
+    }
+  }
+
+  onDaysPaste(event: ClipboardEvent): void {
+    const raw = event.clipboardData?.getData('text') ?? '';
+    const trimmed = raw.trim();
+    event.preventDefault();
+    if (/^\d+$/.test(trimmed)) {
+      const input = event.target as HTMLInputElement;
+      const start = input.selectionStart ?? input.value.length;
+      const end   = input.selectionEnd   ?? input.value.length;
+      this.daysStr = input.value.slice(0, start) + trimmed + input.value.slice(end);
+      this.pasteError = '';
+      this.clearPasteErrorTimer();
+    } else {
+      this.pasteError = this.translateSvc.instant('cockpit.historyCleanup.ttl.validation.pasteOnlyDigits');
+      this.clearPasteErrorTimer();
+      this.pasteErrorTimer = setTimeout(() => {
+        this.pasteError = '';
+        this.cdr.markForCheck();
+      }, 4000);
+    }
+    this.cdr.markForCheck();
+  }
+
+  private clearPasteErrorTimer(): void {
+    if (this.pasteErrorTimer !== null) {
+      clearTimeout(this.pasteErrorTimer);
+      this.pasteErrorTimer = null;
+    }
   }
 
   onDaysInput(event: Event): void {
     this.daysStr = (event.target as HTMLInputElement).value;
+    this.pasteError = '';
+    this.clearPasteErrorTimer();
     this.cdr.markForCheck();
   }
 

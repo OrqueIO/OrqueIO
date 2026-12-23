@@ -110,20 +110,61 @@ describe('TtlEditDialogComponent', () => {
 
   // ── Mode toggle ──────────────────────────────────────────────────────
 
-  it('switching to Clear disables the input', async () => {
+  it('input absent from DOM when mode is clear', async () => {
+    await create(ITEM_NO_TTL);
+    expect(el.querySelector<HTMLInputElement>('#ttl-days')).toBeNull();
+  });
+
+  it('input present in DOM when mode is update', async () => {
+    await create(BASE_ITEM);
+    expect(el.querySelector<HTMLInputElement>('#ttl-days')).not.toBeNull();
+  });
+
+  it('switching to Clear removes input from DOM', async () => {
     await create(BASE_ITEM);
     comp.onModeChange('clear');
     fixture.detectChanges();
-    const input = el.querySelector<HTMLInputElement>('#ttl-days');
-    expect(input?.disabled).toBe(true);
+    expect(el.querySelector<HTMLInputElement>('#ttl-days')).toBeNull();
   });
 
-  it('switching to Update enables the input', async () => {
+  it('switching to Update inserts input into DOM', async () => {
     await create(ITEM_NO_TTL);
     comp.onModeChange('update');
     fixture.detectChanges();
-    const input = el.querySelector<HTMLInputElement>('#ttl-days');
-    expect(input?.disabled).toBe(false);
+    expect(el.querySelector<HTMLInputElement>('#ttl-days')).not.toBeNull();
+  });
+
+  it('focus moves to input when switching to update mode', async () => {
+    await create(ITEM_NO_TTL);
+    vi.useFakeTimers();
+    try {
+      const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus');
+      comp.onModeChange('update');
+      fixture.detectChanges();
+      vi.runAllTimers();
+      expect(focusSpy).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('typed value is preserved when alternating clear then update', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '99';
+    comp.onModeChange('clear');
+    comp.onModeChange('update');
+    expect(comp.daysStr).toBe('99');
+  });
+
+  it('click on input group stops propagation to radio card', async () => {
+    await create(BASE_ITEM);
+    const inputGroup = el.querySelector('.ttl-input-group') as HTMLElement;
+    expect(inputGroup).not.toBeNull();
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    const spy = vi.spyOn(event, 'stopPropagation');
+    inputGroup.dispatchEvent(event);
+    await fixture.whenStable();
+    expect(spy).toHaveBeenCalled();
   });
 
   it('switching back to Update restores original TTL in input', async () => {
@@ -198,6 +239,96 @@ describe('TtlEditDialogComponent', () => {
     comp.daysStr = '-5';
     comp.onDaysBlur();
     expect(comp.showError).toBe(true);
+  });
+
+  // ── Numeric input filter ─────────────────────────────────────────────
+
+  it('keydown "." is blocked', async () => {
+    await create(BASE_ITEM);
+    const event = new KeyboardEvent('keydown', { key: '.', cancelable: true });
+    const spy = vi.spyOn(event, 'preventDefault');
+    comp.onDaysKeydown(event);
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('keydown "-" is blocked', async () => {
+    await create(BASE_ITEM);
+    const event = new KeyboardEvent('keydown', { key: '-', cancelable: true });
+    const spy = vi.spyOn(event, 'preventDefault');
+    comp.onDaysKeydown(event);
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('paste "90" is inserted', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '';
+    const event = {
+      clipboardData: { getData: (_: string) => '90' },
+      target: { value: '', selectionStart: 0, selectionEnd: 0 },
+      preventDefault: () => {}
+    } as unknown as ClipboardEvent;
+    comp.onDaysPaste(event);
+    expect(comp.daysStr).toBe('90');
+    expect(comp.pasteError).toBe('');
+  });
+
+  it('paste " 30 " inserts trimmed "30"', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '';
+    const event = {
+      clipboardData: { getData: (_: string) => ' 30 ' },
+      target: { value: '', selectionStart: 0, selectionEnd: 0 },
+      preventDefault: () => {}
+    } as unknown as ClipboardEvent;
+    comp.onDaysPaste(event);
+    expect(comp.daysStr).toBe('30');
+    expect(comp.pasteError).toBe('');
+  });
+
+  it('paste "1.5" leaves input unchanged and shows paste error', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '30';
+    const event = {
+      clipboardData: { getData: (_: string) => '1.5' },
+      target: { value: '30', selectionStart: 2, selectionEnd: 2 },
+      preventDefault: () => {}
+    } as unknown as ClipboardEvent;
+    comp.onDaysPaste(event);
+    expect(comp.daysStr).toBe('30');
+    expect(comp.pasteError).toContain('validation.pasteOnlyDigits');
+  });
+
+  it('paste "1,5" leaves input unchanged and shows paste error', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '30';
+    const event = {
+      clipboardData: { getData: (_: string) => '1,5' },
+      target: { value: '30', selectionStart: 2, selectionEnd: 2 },
+      preventDefault: () => {}
+    } as unknown as ClipboardEvent;
+    comp.onDaysPaste(event);
+    expect(comp.daysStr).toBe('30');
+    expect(comp.pasteError).toContain('validation.pasteOnlyDigits');
+  });
+
+  it('paste "abc" leaves input unchanged and shows paste error', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '30';
+    const event = {
+      clipboardData: { getData: (_: string) => 'abc' },
+      target: { value: '30', selectionStart: 2, selectionEnd: 2 },
+      preventDefault: () => {}
+    } as unknown as ClipboardEvent;
+    comp.onDaysPaste(event);
+    expect(comp.daysStr).toBe('30');
+    expect(comp.pasteError).toContain('validation.pasteOnlyDigits');
+  });
+
+  it('paste error disappears on next input', async () => {
+    await create(BASE_ITEM);
+    comp.pasteError = 'cockpit.historyCleanup.ttl.validation.pasteOnlyDigits';
+    comp.onDaysInput({ target: { value: '5' } } as unknown as Event);
+    expect(comp.pasteError).toBe('');
   });
 
   // ── isUnchanged / saveDisabled ───────────────────────────────────────

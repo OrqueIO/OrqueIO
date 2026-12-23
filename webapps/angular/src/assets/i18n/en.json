@@ -291,6 +291,7 @@
   "cockpit.historyCleanup.ttl.validation.required": "Value is required.",
   "cockpit.historyCleanup.ttl.validation.integer": "Must be a whole number.",
   "cockpit.historyCleanup.ttl.validation.nonNegative": "Must be 0 or more.",
+  "cockpit.historyCleanup.ttl.validation.pasteOnlyDigits": "Only whole numbers can be pasted.",
   "cockpit.historyCleanup.ttl.error403": "You are not allowed to change this definition.",
   "cockpit.historyCleanup.ttl.errorGeneric": "Failed to save. Please try again.",
   "cockpit.historyCleanup.ttl.error405": "This engine requires a history time to live: the value cannot be cleared.",

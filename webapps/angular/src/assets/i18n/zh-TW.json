@@ -291,6 +291,7 @@
   "cockpit.historyCleanup.ttl.validation.required": "值為必填項目。",
   "cockpit.historyCleanup.ttl.validation.integer": "必須是整數。",
   "cockpit.historyCleanup.ttl.validation.nonNegative": "必須為 0 或更大。",
+  "cockpit.historyCleanup.ttl.validation.pasteOnlyDigits": "只能貼上整數。",
   "cockpit.historyCleanup.ttl.error403": "您無權變更此定義。",
   "cockpit.historyCleanup.ttl.errorGeneric": "儲存失敗，請重試。",
   "cockpit.historyCleanup.ttl.error405": "此引擎需要歷史生存時間：無法清除此值。",

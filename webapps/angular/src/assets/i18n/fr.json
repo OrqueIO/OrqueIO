@@ -235,6 +235,7 @@
   "cockpit.historyCleanup.ttl.validation.required": "La valeur est requise.",
   "cockpit.historyCleanup.ttl.validation.integer": "Doit être un nombre entier.",
   "cockpit.historyCleanup.ttl.validation.nonNegative": "Doit être 0 ou plus.",
+  "cockpit.historyCleanup.ttl.validation.pasteOnlyDigits": "Seuls les nombres entiers peuvent être collés.",
   "cockpit.historyCleanup.ttl.error403": "Vous n'êtes pas autorisé à modifier cette définition.",
   "cockpit.historyCleanup.ttl.errorGeneric": "Échec de l'enregistrement. Veuillez réessayer.",
   "cockpit.historyCleanup.ttl.error405": "Ce moteur exige une durée de rétention : la valeur ne peut pas être effacée.",

@@ -63,39 +63,47 @@
             class="ttl-radio"
             [checked]="mode === 'update'"
             (change)="onModeChange('update')">
-          <span class="ttl-radio-text">
-            <span class="ttl-radio-label">{{ 'cockpit.historyCleanup.ttl.dialog.updateLabel' | translate }}</span>
-            <span class="ttl-radio-desc">{{ 'cockpit.historyCleanup.ttl.dialog.updateDesc' | translate }}</span>
-          </span>
+          <div class="ttl-radio-body">
+            <span class="ttl-radio-text">
+              <span class="ttl-radio-label">{{ 'cockpit.historyCleanup.ttl.dialog.updateLabel' | translate }}</span>
+              <span class="ttl-radio-desc">{{ 'cockpit.historyCleanup.ttl.dialog.updateDesc' | translate }}</span>
+            </span>
+            @if (mode === 'update') {
+              <div class="ttl-input-group" (click)="$event.stopPropagation()">
+                <span class="ttl-input-label" id="ttl-days-label">
+                  {{ 'cockpit.historyCleanup.ttl.dialog.inputLabel' | translate }}
+                </span>
+                <div class="ttl-input-wrap" [class.ttl-input-wrap--error]="showError">
+                  <input
+                    id="ttl-days"
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    pattern="[0-9]*"
+                    class="ttl-input"
+                    [value]="daysStr"
+                    aria-labelledby="ttl-days-label"
+                    (keydown)="onDaysKeydown($event)"
+                    (paste)="onDaysPaste($event)"
+                    (input)="onDaysInput($event)"
+                    (blur)="onDaysBlur()">
+                  <span class="ttl-days-suffix">
+                    {{ 'cockpit.historyCleanup.ttl.dialog.daysSuffix' | translate }}
+                  </span>
+                </div>
+                @if (showError) {
+                  <span class="ttl-input-error" role="alert">{{ validationError }}</span>
+                } @else if (pasteError) {
+                  <span class="ttl-input-error" role="alert">{{ pasteError }}</span>
+                } @else {
+                  <span class="ttl-input-hint">{{ 'cockpit.historyCleanup.ttl.dialog.inputHint' | translate }}</span>
+                }
+              </div>
+            }
+          </div>
         </label>
       </fieldset>
-
-      <!-- Number input -->
-      <div class="ttl-input-group">
-        <label for="ttl-days" class="ttl-input-label">
-          {{ 'cockpit.historyCleanup.ttl.dialog.inputLabel' | translate }}
-        </label>
-        <div class="ttl-input-wrap" [class.ttl-input-wrap--error]="showError">
-          <input
-            id="ttl-days"
-            type="number"
-            min="0"
-            step="1"
-            class="ttl-input"
-            [value]="daysStr"
-            [disabled]="mode === 'clear'"
-            (input)="onDaysInput($event)"
-            (blur)="onDaysBlur()">
-          <span class="ttl-days-suffix">
-            {{ 'cockpit.historyCleanup.ttl.dialog.daysSuffix' | translate }}
-          </span>
-        </div>
-        @if (showError) {
-          <span class="ttl-input-error" role="alert">{{ validationError }}</span>
-        } @else {
-          <span class="ttl-input-hint">{{ 'cockpit.historyCleanup.ttl.dialog.inputHint' | translate }}</span>
-        }
-      </div>
 
       <!-- Apply to all versions -->
       @if (showApplyToAll) {

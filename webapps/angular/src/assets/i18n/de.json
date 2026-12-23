@@ -274,6 +274,7 @@
   "cockpit.historyCleanup.ttl.validation.required": "Wert ist erforderlich.",
   "cockpit.historyCleanup.ttl.validation.integer": "Muss eine ganze Zahl sein.",
   "cockpit.historyCleanup.ttl.validation.nonNegative": "Muss 0 oder mehr sein.",
+  "cockpit.historyCleanup.ttl.validation.pasteOnlyDigits": "Es können nur ganze Zahlen eingefügt werden.",
   "cockpit.historyCleanup.ttl.error403": "Sie sind nicht berechtigt, diese Definition zu ändern.",
   "cockpit.historyCleanup.ttl.errorGeneric": "Fehler beim Speichern. Bitte versuchen Sie es erneut.",
   "cockpit.historyCleanup.ttl.error405": "Dieser Engine erfordert eine Aufbewahrungszeit: Der Wert kann nicht gelöscht werden.",
