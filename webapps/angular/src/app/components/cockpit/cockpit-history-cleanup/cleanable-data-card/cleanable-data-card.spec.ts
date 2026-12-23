@@ -187,20 +187,72 @@ describe('CleanableDataCardComponent', () => {
   });
 
 
-  it('compact checkbox is checked by default', async () => {
+  it('switch is on by default (compact=true)', async () => {
     await create();
-    const checkbox = el.querySelector<HTMLInputElement>('.cd-compact-check');
-    expect(checkbox?.checked).toBe(true);
+    const switchBtn = el.querySelector('[role="switch"]');
+    expect(switchBtn?.getAttribute('aria-checked')).toBe('true');
   });
 
-  it('unchecking compact reloads with compact=false and resets to page 1', async () => {
+  it('clicking switch flips compact and resets page to 1', async () => {
     await create();
+    expect(comp.compact).toBe(true);
     comp.page = 2;
-    comp.onCompactChange({ target: { checked: false } } as unknown as Event);
+    comp.onSwitchClick();
     fixture.detectChanges();
     expect(comp.compact).toBe(false);
     expect(comp.page).toBe(1);
     expect(svc.getCleanableProcessReport).toHaveBeenLastCalledWith(false, 0, 20, 'desc');
+  });
+
+  it('switch aria-checked reflects compact state', async () => {
+    await create();
+    comp.onSwitchClick();
+    fixture.detectChanges();
+    const switchBtn = el.querySelector('[role="switch"]');
+    expect(switchBtn?.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('tab badge always visible even when count is 0', async () => {
+    await create({
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 0 }))
+    });
+    fixture.detectChanges();
+    const badges = el.querySelectorAll('.cd-seg-badge');
+    expect(badges.length).toBe(4);
+    expect(badges[0].textContent?.trim()).toBe('0');
+  });
+
+  it('active tab badge has blue class, inactive has grey', async () => {
+    await create();
+    fixture.detectChanges();
+    const badges = el.querySelectorAll('.cd-seg-badge');
+    expect(badges[0].classList.contains('cd-seg-badge--active')).toBe(true);
+    expect(badges[1].classList.contains('cd-seg-badge--active')).toBe(false);
+  });
+
+  it('ArrowRight key navigates to next tab', async () => {
+    await create();
+    const seg = el.querySelector('.cd-seg') as HTMLElement;
+    seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(comp.currentTab).toBe('decision');
+  });
+
+  it('ArrowLeft key on first tab wraps to last', async () => {
+    await create();
+    const seg = el.querySelector('.cd-seg') as HTMLElement;
+    seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    fixture.detectChanges();
+    expect(comp.currentTab).toBe('batch');
+  });
+
+  it('ArrowRight key wraps from last tab to first', async () => {
+    await create();
+    comp.currentTab = 'batch';
+    const seg = el.querySelector('.cd-seg') as HTMLElement;
+    seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(comp.currentTab).toBe('process');
   });
 
 
@@ -616,7 +668,7 @@ describe('CleanableDataCardComponent', () => {
   it('tab badge appears after tabCounts are loaded', async () => {
     await create();
     fixture.detectChanges();
-    const badges = el.querySelectorAll('.cd-tab-badge');
+    const badges = el.querySelectorAll('.cd-seg-badge');
     expect(badges.length).toBeGreaterThan(0);
   });
 });

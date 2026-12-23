@@ -66,6 +66,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
   private cdr = inject(ChangeDetectorRef);
   private translateSvc = inject(TranslateService);
   private destroyRef = inject(DestroyRef);
+  private el = inject(ElementRef);
 
   @ViewChild('tableContainer') tableContainerRef?: ElementRef<HTMLDivElement>;
 
@@ -73,6 +74,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
   @Input() reloadToken = 0;
   @Output() ttlClick = new EventEmitter<NormalizedItem>();
 
+  readonly tabKeys: readonly TabKey[] = ['process', 'decision', 'case', 'batch'];
   currentTab: TabKey = 'process';
   sortOrder: 'asc' | 'desc' = 'desc';
   selectedItem: NormalizedItem | null = null;
@@ -188,10 +190,22 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     this.reload$.next();
   }
 
-  onCompactChange(event: Event): void {
-    this.compact = (event.target as HTMLInputElement).checked;
+  onSwitchClick(): void {
+    this.compact = !this.compact;
     this.page = 1;
     this.reload$.next();
+  }
+
+  onTablistKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') { return; }
+    event.preventDefault();
+    const idx = this.tabKeys.indexOf(this.currentTab);
+    const next = event.key === 'ArrowRight'
+      ? (idx + 1) % this.tabKeys.length
+      : (idx - 1 + this.tabKeys.length) % this.tabKeys.length;
+    this.setTab(this.tabKeys[next]);
+    const btns = (this.el.nativeElement as HTMLElement).querySelectorAll('[role="tab"]') as NodeListOf<HTMLButtonElement>;
+    btns[next]?.focus();
   }
 
   onPrevPage(): void {

@@ -1,50 +1,35 @@
 <section aria-label="{{ 'cockpit.historyCleanup.cleanableData.title' | translate }}" class="cd-card">
 
-  <!-- Card header -->
+  <!-- Card header: title + subtitle only -->
   <div class="cd-header">
-    <div class="cd-header-text">
-      <h2 class="cd-title">{{ 'cockpit.historyCleanup.cleanableData.title' | translate }}</h2>
-      <span class="cd-subtitle">{{ 'cockpit.historyCleanup.cleanableData.subtitle' | translate }}</span>
-    </div>
-    <label class="cd-compact-label">
-      <input type="checkbox" class="cd-compact-check" [checked]="compact" (change)="onCompactChange($event)">
-      {{ 'cockpit.historyCleanup.cleanableData.compact' | translate }}
-    </label>
+    <h2 class="cd-title">{{ 'cockpit.historyCleanup.cleanableData.title' | translate }}</h2>
+    <span class="cd-subtitle">{{ 'cockpit.historyCleanup.cleanableData.subtitle' | translate }}</span>
   </div>
 
-  <!-- Tabs -->
-  <div role="tablist" [attr.aria-label]="'cockpit.historyCleanup.cleanableData.tabsLabel' | translate" class="cd-tablist">
-    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'process'"
-            [class.cd-tab--active]="currentTab === 'process'"
-            class="cd-tab" (click)="setTab('process')">
-      {{ 'cockpit.historyCleanup.cleanableData.tab.process' | translate }}
-      @if (tabCounts['process']) {
-        <span class="cd-tab-badge" [class.cd-tab-badge--active]="currentTab === 'process'">{{ tabCounts['process'] }}</span>
+  <!-- Controls row: segmented tabs + switch -->
+  <div class="cd-controls-row">
+    <div role="tablist" [attr.aria-label]="'cockpit.historyCleanup.cleanableData.tabsLabel' | translate"
+         class="cd-seg" (keydown)="onTablistKeydown($event)">
+      @for (key of tabKeys; track key) {
+        <button type="button" role="tab"
+                [attr.aria-selected]="currentTab === key"
+                [class.cd-seg-tab--active]="currentTab === key"
+                class="cd-seg-tab"
+                (click)="setTab(key)">
+          {{ ('cockpit.historyCleanup.cleanableData.tab.' + key) | translate }}
+          <span class="cd-seg-badge" [class.cd-seg-badge--active]="currentTab === key">
+            {{ tabCounts[key] ?? 0 }}
+          </span>
+        </button>
       }
-    </button>
-    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'decision'"
-            [class.cd-tab--active]="currentTab === 'decision'"
-            class="cd-tab" (click)="setTab('decision')">
-      {{ 'cockpit.historyCleanup.cleanableData.tab.decision' | translate }}
-      @if (tabCounts['decision']) {
-        <span class="cd-tab-badge" [class.cd-tab-badge--active]="currentTab === 'decision'">{{ tabCounts['decision'] }}</span>
-      }
-    </button>
-    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'case'"
-            [class.cd-tab--active]="currentTab === 'case'"
-            class="cd-tab" (click)="setTab('case')">
-      {{ 'cockpit.historyCleanup.cleanableData.tab.case' | translate }}
-      @if (tabCounts['case']) {
-        <span class="cd-tab-badge" [class.cd-tab-badge--active]="currentTab === 'case'">{{ tabCounts['case'] }}</span>
-      }
-    </button>
-    <button type="button" role="tab" [attr.aria-selected]="currentTab === 'batch'"
-            [class.cd-tab--active]="currentTab === 'batch'"
-            class="cd-tab" (click)="setTab('batch')">
-      {{ 'cockpit.historyCleanup.cleanableData.tab.batch' | translate }}
-      @if (tabCounts['batch']) {
-        <span class="cd-tab-badge" [class.cd-tab-badge--active]="currentTab === 'batch'">{{ tabCounts['batch'] }}</span>
-      }
+    </div>
+    <button type="button" role="switch" class="cd-switch-btn"
+            [attr.aria-checked]="compact"
+            (click)="onSwitchClick()">
+      <span class="cd-switch-rail" [class.cd-switch-rail--on]="compact">
+        <span class="cd-switch-thumb" [class.cd-switch-thumb--on]="compact"></span>
+      </span>
+      {{ 'cockpit.historyCleanup.cleanableData.compact' | translate }}
     </button>
   </div>
 
@@ -66,8 +51,9 @@
     </div>
   }
 
-  <!-- Toolbar + table -->
+  <!-- Content: toolbar + table -->
   @if (!loading && !error) {
+    <div class="cd-content">
     <div class="cd-toolbar">
       <span class="cd-results-info">{{ 'cockpit.historyCleanup.cleanableData.showing' | translate }} {{ footerStart }} - {{ footerEnd }} {{ 'cockpit.historyCleanup.cleanableData.of' | translate }} {{ totalCount }}</span>
       @if (totalPages > 1) {
@@ -217,6 +203,7 @@
         }
 
       </table>
+    </div>
     </div>
   }
 
