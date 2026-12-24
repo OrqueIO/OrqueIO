@@ -14,6 +14,7 @@ import {
 import {
   CleanupStatusCardComponent,
   computeCleanupState,
+  extractHHmm,
   formatWindowTime,
   isTimeInWindow
 } from './cleanup-status-card';
@@ -120,6 +121,34 @@ describe('computeCleanupState', () => {
     }
   });
 
+  it('converts ISO date times to UTC in windowStart/windowEnd', () => {
+    const cfgIso: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2026-12-23T22:00:00.000+0100',
+      batchWindowEndTime: '2026-12-24T06:00:00.000+0100'
+    };
+    const r = computeCleanupState(cfgIso, [makeJob({ dueDate: FUTURE_DUE_FIXED })], NOW_OUTSIDE_WINDOW, undefined, 'UTC');
+    expect(r.kind).toBe('scheduled');
+    if (r.kind === 'scheduled') {
+      expect(r.windowStart).toBe('21:00'); // 22:00+0100 → 21:00 UTC
+      expect(r.windowEnd).toBe('05:00');   // 06:00+0100 → 05:00 UTC
+    }
+  });
+
+  it('converts ISO date times to Europe/Paris timezone in windowStart/windowEnd', () => {
+    const cfgIso: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2026-12-23T22:00:00.000+0100',
+      batchWindowEndTime: '2026-12-24T06:00:00.000+0100'
+    };
+    const r = computeCleanupState(cfgIso, [makeJob({ dueDate: FUTURE_DUE_FIXED })], NOW_OUTSIDE_WINDOW, undefined, 'Europe/Paris');
+    expect(r.kind).toBe('scheduled');
+    if (r.kind === 'scheduled') {
+      expect(r.windowStart).toBe('22:00'); // 22:00+0100 in Paris (UTC+1 winter) = 22:00
+      expect(r.windowEnd).toBe('06:00');
+    }
+  });
+
   it('returns scheduled with time-until-window when no jobs', () => {
     const r = computeCleanupState(CFG_ENABLED, [], NOW_OUTSIDE_WINDOW);
     expect(r.kind).toBe('scheduled');
@@ -167,13 +196,73 @@ describe('isTimeInWindow', () => {
   });
 });
 
-describe('formatWindowTime', () => {
-  it('returns HH:mm for ISO-like strings', () => {
-    expect(formatWindowTime('23:00:00+0200')).toBe('23:00');
+describe('extractHHmm', () => {
+  it('converts full ISO date to UTC time', () => {
+    expect(extractHHmm('2026-12-23T22:00:00.000+0100', 'en-US', 'UTC')).toBe('21:00');
   });
 
-  it('returns unchanged string when shorter than 5', () => {
-    expect(formatWindowTime('9:00')).toBe('9:00');
+  it('converts full ISO date to Europe/Paris time', () => {
+    expect(extractHHmm('2026-12-23T22:00:00.000+0100', 'en-US', 'Europe/Paris')).toBe('22:00');
+  });
+
+  it('converts time+offset to UTC', () => {
+    expect(extractHHmm('23:00:00+0200', 'en-US', 'UTC')).toBe('21:00');
+  });
+
+  it('falls back to substring for time-only without offset (treats as local)', () => {
+    expect(extractHHmm('23:00')).toBe('23:00');
+  });
+
+  it('falls back to full string when shorter than 5', () => {
+    expect(extractHHmm('9:00')).toBe('9:00');
+  });
+});
+
+describe('formatWindowTime', () => {
+  it('converts ISO date to UTC time', () => {
+    expect(formatWindowTime('2026-12-23T22:00:00.000+0100', undefined, 'UTC')).toBe('21:00');
+  });
+
+  it('converts ISO date to Europe/Paris time', () => {
+    expect(formatWindowTime('2026-12-23T22:00:00.000+0100', undefined, 'Europe/Paris')).toBe('22:00');
+  });
+
+  it('falls back to substring for time-only without offset', () => {
+    expect(formatWindowTime('23:00')).toBe('23:00');
+  });
+
+  it('returns empty string for empty input', () => {
+    expect(formatWindowTime('')).toBe('');
+  });
+});
+
+describe('isTimeInWindow with ISO dates and explicit timezone', () => {
+  it('detects inside midnight-spanning window in UTC', () => {
+    const start = '2026-12-23T22:00:00.000+0100'; // 21:00 UTC
+    const end   = '2026-12-24T06:00:00.000+0100'; // 05:00 UTC
+    const now   = new Date('2024-01-15T22:30:00Z'); // 22:30 UTC — inside 21:00–05:00 window
+    expect(isTimeInWindow(start, end, now, undefined, 'UTC')).toBe(true);
+  });
+
+  it('detects outside midnight-spanning window in UTC', () => {
+    const start = '2026-12-23T22:00:00.000+0100'; // 21:00 UTC
+    const end   = '2026-12-24T06:00:00.000+0100'; // 05:00 UTC
+    const now   = new Date('2024-01-15T10:00:00Z'); // 10:00 UTC — outside
+    expect(isTimeInWindow(start, end, now, undefined, 'UTC')).toBe(false);
+  });
+
+  it('detects inside midnight-spanning window in Europe/Paris (UTC+1)', () => {
+    const start = '2026-12-23T22:00:00.000+0100'; // 22:00 Paris
+    const end   = '2026-12-24T06:00:00.000+0100'; // 06:00 Paris
+    const now   = new Date('2024-01-15T21:30:00Z'); // 22:30 Paris — inside 22:00–06:00 window
+    expect(isTimeInWindow(start, end, now, undefined, 'Europe/Paris')).toBe(true);
+  });
+
+  it('detects outside midnight-spanning window in Europe/Paris', () => {
+    const start = '2026-12-23T22:00:00.000+0100'; // 22:00 Paris
+    const end   = '2026-12-24T06:00:00.000+0100'; // 06:00 Paris
+    const now   = new Date('2024-01-15T09:00:00Z'); // 10:00 Paris — outside
+    expect(isTimeInWindow(start, end, now, undefined, 'Europe/Paris')).toBe(false);
   });
 });
 

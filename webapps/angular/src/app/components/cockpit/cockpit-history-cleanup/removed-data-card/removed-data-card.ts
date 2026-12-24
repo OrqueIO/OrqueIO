@@ -72,21 +72,46 @@ const ICON_BG: Record<'process' | 'decision' | 'case' | 'batch', string> = {
   batch:    '#f1f5f9',
 };
 
+/**
+ * Returns a Set of bar indices that should show an x-axis label.
+ * Always includes 0 (first) and points-1 (last).
+ * Intermediate slots use floor-step spacing so at most maxVisible labels appear.
+ */
+export function computeVisibleIndices(points: number, maxVisible: number): Set<number> {
+  const s = new Set<number>();
+  if (points === 0) { return s; }
+  if (points <= maxVisible) {
+    for (let i = 0; i < points; i++) { s.add(i); }
+    return s;
+  }
+  s.add(0);
+  s.add(points - 1);
+  if (maxVisible <= 2) { return s; }
+  const maxIntermediate = maxVisible - 2;
+  for (let k = 1; k <= maxIntermediate; k++) {
+    const idx = Math.round(k * (points - 1) / (maxIntermediate + 1));
+    if (idx > 0 && idx < points - 1) { s.add(idx); }
+  }
+  return s;
+}
+
 export function getPeriodConfig(key: PeriodKey, now: number): {
   start: Date; end: Date; prevStart: Date; prevEnd: Date;
   intervalSec: number; points: number; firstBucketMs: number;
 } {
   const cfg = PERIOD_CONFIGS[key];
-  const firstBucketMs = Math.floor((now - cfg.durationMs) / (cfg.intervalSec * 1000)) * (cfg.intervalSec * 1000);
-  const start    = new Date(firstBucketMs);
-  const end      = new Date(firstBucketMs + cfg.durationMs);
-  const prevEnd  = new Date(firstBucketMs);
-  const prevStart = new Date(firstBucketMs - cfg.durationMs);
+  const intervalMs    = cfg.intervalSec * 1000;
+  // Last bucket = the interval bucket that contains `now` (current hour / today)
+  const lastBucketMs  = Math.floor(now / intervalMs) * intervalMs;
+  const firstBucketMs = lastBucketMs - (cfg.points - 1) * intervalMs;
+  const start     = new Date(firstBucketMs);
+  const end       = new Date(lastBucketMs + intervalMs);   // exclusive, covers full current bucket
+  const prevEnd   = new Date(firstBucketMs);
+  const prevStart = new Date(firstBucketMs - cfg.points * intervalMs);
   return { start, end, prevStart, prevEnd, intervalSec: cfg.intervalSec, points: cfg.points, firstBucketMs };
 }
 
 export function aggregateToPoints(intervals: MetricInterval[], firstBucketMs: number, intervalSec: number, points: number): number[] {
-  // Sum values for each timestamp (handles multiple reporters)
   const byTs = new Map<number, number>();
   for (const item of intervals) {
     const ts = new Date(item.timestamp).getTime();
@@ -151,6 +176,10 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
   private chart: Chart | null = null;
   private drawTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
+
+  // Shared with the ticks.callback arrow function (updated before every chart.update())
+  private chartLabels: string[] = [];
+  private chartVisibleIndices = new Set<number>();
 
   private reload$ = new Subject<void>();
 
@@ -304,18 +333,20 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
     const ctx = canvas.getContext('2d');
     if (!ctx) { return; }
 
-    const labels = buildChartLabels(firstBucketMs, intervalSec, periodCfg.points, periodCfg.labelFormat, this.translate.locale);
-    const datasets = this.metrics.map(m => ({
-      label: this.translate.instant(m.labelKey),
-      data: m.points,
-      borderColor: m.color,
-      backgroundColor: m.key === 'process' ? 'rgba(37,99,235,0.08)' : 'transparent',
-      fill: m.key === 'process' ? 'origin' as const : (false as const),
-      borderWidth: m.borderWidth,
-      pointRadius: 0,
-      tension: 0,
-      cubicInterpolationMode: 'default' as const,
-    }));
+    // Update shared state read by the ticks.callback arrow function
+    this.chartLabels = buildChartLabels(firstBucketMs, intervalSec, periodCfg.points, periodCfg.labelFormat, this.translate.locale);
+    this.chartVisibleIndices = computeVisibleIndices(periodCfg.points, periodCfg.maxTicksLimit);
+
+    // Series entirely at zero are not drawn
+    const datasets = this.metrics
+      .filter(m => m.points.some(v => v !== 0))
+      .map(m => ({
+        label: this.translate.instant(m.labelKey),
+        data: m.points,
+        backgroundColor: m.color,
+        borderRadius: 4,
+        borderWidth: 0,
+      }));
 
     if (this.chart && this.chart.canvas !== canvas) {
       this.chart.destroy();
@@ -323,38 +354,45 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     if (this.chart) {
-      this.chart.data.labels = labels;
-      this.chart.data.datasets.forEach((ds, i) => {
-        ds.data = datasets[i].data;
-      });
+      this.chart.data.labels = this.chartLabels;
+      this.chart.data.datasets = datasets as never[];
       this.chart.update('none');
       return;
     }
 
     this.chart = new Chart(ctx, {
-      type: 'line',
-      data: { labels, datasets },
+      type: 'bar',
+      data: { labels: this.chartLabels, datasets: datasets as never[] },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: false },
-          tooltip: { mode: 'index', intersect: false },
+          tooltip: {
+            mode: 'index',
+            intersect: false,
+            filter: (item: { parsed: { y: number } }) => item.parsed.y !== 0,
+          },
         },
         scales: {
           x: {
             border: { display: false },
             grid: { display: false },
             ticks: {
-              maxTicksLimit: periodCfg.maxTicksLimit,
+              autoSkip: false,
               maxRotation: 0,
               font: { size: 11 },
+              // Arrow function closes over `this` (component): reads updated member vars
+              callback: (_v: string | number, index: number): string | null => {
+                return this.chartVisibleIndices.has(index) ? (this.chartLabels[index] ?? null) : null;
+              }
             }
           },
           y: {
             border: { display: false },
             beginAtZero: true,
+            min: 0,
             grid: { color: '#eef1f5' },
             ticks: {
               count: 3,
@@ -364,6 +402,6 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
           }
         }
       }
-    });
+    } as never);
   }
 }

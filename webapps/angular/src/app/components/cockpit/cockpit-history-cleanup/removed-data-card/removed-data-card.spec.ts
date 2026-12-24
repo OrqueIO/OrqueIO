@@ -8,13 +8,15 @@ import { NEVER, of, Subject, throwError } from 'rxjs';
 const charts = vi.hoisted(() => [] as any[]);
 vi.mock('chart.js/auto', () => ({
   default: class MockChart {
+    type: string;
     data: any;
     canvas: HTMLCanvasElement | null;
     update = vi.fn();
     destroy = vi.fn();
     constructor(ctx: any, config: any) {
       this.canvas = ctx?._canvas ?? null;
-      this.data = { labels: config.data.labels, datasets: config.data.datasets };
+      this.type   = config.type;
+      this.data   = { labels: config.data.labels, datasets: config.data.datasets };
       charts.push(this);
     }
   }
@@ -28,6 +30,7 @@ import {
   getPeriodConfig,
   aggregateToPoints,
   computeEvolution,
+  computeVisibleIndices,
 } from './removed-data-card';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -54,44 +57,142 @@ function translate(key: string, params?: Record<string, string>): string {
   return params ? `${key}(${JSON.stringify(params)})` : key;
 }
 
-// ── Pure function tests ───────────────────────────────────────────────────────
+// ── getPeriodConfig ───────────────────────────────────────────────────────────
 
 describe('getPeriodConfig', () => {
   const fixedNow = new Date('2024-06-15T12:00:00Z').getTime();
 
-  it('24h: intervalSec=3600, points=24, correct start/end/prev bounds', () => {
+  it('24h: intervalSec=3600, points=24, last bucket = current UTC hour', () => {
     const r = getPeriodConfig('24h', fixedNow);
     expect(r.intervalSec).toBe(3600);
     expect(r.points).toBe(24);
-    // firstBucketMs aligns to hour
-    const fb = Math.floor((fixedNow - 86_400_000) / (3600 * 1000)) * (3600 * 1000);
+
+    const intervalMs    = 3600 * 1000;
+    const lastBucketMs  = Math.floor(fixedNow / intervalMs) * intervalMs;
+    const fb            = lastBucketMs - 23 * intervalMs;
+
     expect(r.firstBucketMs).toBe(fb);
     expect(r.start.getTime()).toBe(fb);
-    expect(r.end.getTime()).toBe(fb + 86_400_000);
+    expect(r.end.getTime()).toBe(lastBucketMs + intervalMs);
     expect(r.prevEnd.getTime()).toBe(fb);
-    expect(r.prevStart.getTime()).toBe(fb - 86_400_000);
+    expect(r.prevStart.getTime()).toBe(fb - 24 * intervalMs);
   });
 
-  it('7d: intervalSec=86400, points=7', () => {
+  it('24h: sum window covers exactly 24 h (bars and total are aligned)', () => {
+    const r = getPeriodConfig('24h', fixedNow);
+    expect(r.end.getTime() - r.start.getTime()).toBe(24 * 3600 * 1000);
+    expect(r.start.getTime()).toBe(r.firstBucketMs);
+  });
+
+  it('7d: intervalSec=86400, points=7, last bucket = today (UTC)', () => {
     const r = getPeriodConfig('7d', fixedNow);
     expect(r.intervalSec).toBe(86400);
     expect(r.points).toBe(7);
-    const fb = Math.floor((fixedNow - 604_800_000) / (86400 * 1000)) * (86400 * 1000);
+
+    const intervalMs   = 86400 * 1000;
+    const lastBucketMs = Math.floor(fixedNow / intervalMs) * intervalMs;
+    const fb           = lastBucketMs - 6 * intervalMs;
+
     expect(r.firstBucketMs).toBe(fb);
     expect(r.start.getTime()).toBe(fb);
-    expect(r.end.getTime()).toBe(fb + 604_800_000);
+    expect(r.end.getTime()).toBe(lastBucketMs + intervalMs);
     expect(r.prevEnd.getTime()).toBe(fb);
-    expect(r.prevStart.getTime()).toBe(fb - 604_800_000);
+    expect(r.prevStart.getTime()).toBe(fb - 7 * intervalMs);
   });
 
-  it('30d: intervalSec=86400, points=30', () => {
+  it('7d: sum window covers exactly 7 days', () => {
+    const r = getPeriodConfig('7d', fixedNow);
+    expect(r.end.getTime() - r.start.getTime()).toBe(7 * 86400 * 1000);
+  });
+
+  it('30d: intervalSec=86400, points=30, last bucket = today (UTC)', () => {
     const r = getPeriodConfig('30d', fixedNow);
     expect(r.intervalSec).toBe(86400);
     expect(r.points).toBe(30);
-    const fb = Math.floor((fixedNow - 2_592_000_000) / (86400 * 1000)) * (86400 * 1000);
+
+    const intervalMs   = 86400 * 1000;
+    const lastBucketMs = Math.floor(fixedNow / intervalMs) * intervalMs;
+    const fb           = lastBucketMs - 29 * intervalMs;
+
     expect(r.firstBucketMs).toBe(fb);
+    expect(r.end.getTime()).toBe(lastBucketMs + intervalMs);
+  });
+
+  it('30d: sum window covers exactly 30 days', () => {
+    const r = getPeriodConfig('30d', fixedNow);
+    expect(r.end.getTime() - r.start.getTime()).toBe(30 * 86400 * 1000);
+  });
+
+  // Verify at a non-hour-aligned time that the last bucket is still the current hour
+  it('24h: last bucket = current hour even when now is mid-hour', () => {
+    const midHourNow = new Date('2024-06-15T14:37:22Z').getTime();
+    const r          = getPeriodConfig('24h', midHourNow);
+    const lastBucket = r.firstBucketMs + 23 * 3600 * 1000;
+    const currentHourMs = Math.floor(midHourNow / 3600000) * 3600000;
+    expect(lastBucket).toBe(currentHourMs);
+  });
+
+  it('7d: last bucket = today (UTC) even when now is mid-day', () => {
+    const midDayNow = new Date('2024-06-15T17:45:00Z').getTime();
+    const r         = getPeriodConfig('7d', midDayNow);
+    const lastBucket = r.firstBucketMs + 6 * 86400 * 1000;
+    const todayMs    = Math.floor(midDayNow / 86400000) * 86400000;
+    expect(lastBucket).toBe(todayMs);
+  });
+
+  it('30d: last bucket = today (UTC) even when now is mid-day', () => {
+    const midDayNow = new Date('2024-06-15T17:45:00Z').getTime();
+    const r         = getPeriodConfig('30d', midDayNow);
+    const lastBucket = r.firstBucketMs + 29 * 86400 * 1000;
+    const todayMs    = Math.floor(midDayNow / 86400000) * 86400000;
+    expect(lastBucket).toBe(todayMs);
   });
 });
+
+// ── computeVisibleIndices ─────────────────────────────────────────────────────
+
+describe('computeVisibleIndices', () => {
+  it('always includes index 0 (first) and points-1 (last)', () => {
+    for (const [points, maxVis] of [[24, 13], [7, 7], [30, 8]] as const) {
+      const vis = computeVisibleIndices(points, maxVis);
+      expect(vis.has(0)).toBe(true);
+      expect(vis.has(points - 1)).toBe(true);
+    }
+  });
+
+  it('shows all when points <= maxVisible (7d all visible)', () => {
+    const vis = computeVisibleIndices(7, 7);
+    expect(vis.size).toBe(7);
+    for (let i = 0; i < 7; i++) expect(vis.has(i)).toBe(true);
+  });
+
+  it('24h: at most maxTicksLimit=13 visible labels', () => {
+    const vis = computeVisibleIndices(24, 13);
+    expect(vis.size).toBeLessThanOrEqual(13);
+    expect(vis.has(0)).toBe(true);
+    expect(vis.has(23)).toBe(true);
+  });
+
+  it('30d: at most maxTicksLimit=8 visible labels', () => {
+    const vis = computeVisibleIndices(30, 8);
+    expect(vis.size).toBeLessThanOrEqual(8);
+    expect(vis.has(0)).toBe(true);
+    expect(vis.has(29)).toBe(true);
+  });
+
+  it('handles edge case points=1', () => {
+    const vis = computeVisibleIndices(1, 5);
+    expect(vis.has(0)).toBe(true);
+  });
+
+  it('handles edge case points=2', () => {
+    const vis = computeVisibleIndices(2, 5);
+    expect(vis.has(0)).toBe(true);
+    expect(vis.has(1)).toBe(true);
+  });
+});
+
+// ── aggregateToPoints ─────────────────────────────────────────────────────────
 
 describe('aggregateToPoints', () => {
   const firstBucketMs = new Date('2024-06-14T12:00:00Z').getTime();
@@ -127,6 +228,8 @@ describe('aggregateToPoints', () => {
     expect(result).toHaveLength(7);
   });
 });
+
+// ── computeEvolution ──────────────────────────────────────────────────────────
 
 describe('computeEvolution', () => {
   const p = '24 h';
@@ -173,7 +276,6 @@ describe('RemovedDataCardComponent', () => {
     charts.length = 0;
     svc = makeSvc(svcOverrides);
 
-    // Mock getContext — _canvas lets MockChart record which canvas element owns this ctx
     HTMLCanvasElement.prototype.getContext = vi.fn().mockImplementation(function(this: HTMLCanvasElement) {
       return { _canvas: this };
     });
@@ -196,7 +298,6 @@ describe('RemovedDataCardComponent', () => {
   }
 
   it('shows loading skeleton on init before data arrives', async () => {
-    // Use a subject that never emits to freeze in loading state
     const pending$ = new Subject<MetricInterval[]>();
     const pendingSum$ = new Subject<MetricSum>();
     await create({
@@ -249,7 +350,6 @@ describe('RemovedDataCardComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    // Force error state
     comp.error = true;
     comp.loading = false;
     fixture.detectChanges();
@@ -303,7 +403,6 @@ describe('RemovedDataCardComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    // If a chart was created, check destroy; otherwise ensure no error
     if (charts.length > 0) {
       fixture.destroy();
       expect(charts[0].destroy).toHaveBeenCalled();
@@ -328,12 +427,10 @@ describe('RemovedDataCardComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    // No new Chart instance should have been created
     if (chartsBefore > 0) {
       expect(charts.length).toBe(chartsBefore);
       expect(charts[0].update).toHaveBeenCalled();
     }
-    // If canvas wasn't ready, that's also valid - just no new chart
     expect(charts.length).toBeLessThanOrEqual(chartsBefore + 0);
   });
 
@@ -346,14 +443,10 @@ describe('RemovedDataCardComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    if (charts.length === 0) {
-      // No chart created in this env — fix not reachable, test N/A
-      return;
-    }
+    if (charts.length === 0) { return; }
 
     const firstChart = charts[0];
     const fakeCanvas = document.createElement('canvas');
-    // Simulate a stale reference: chart.canvas points to a different element
     Object.defineProperty(firstChart, 'canvas', { value: fakeCanvas, configurable: true });
 
     comp.setPeriod('7d');
@@ -361,9 +454,7 @@ describe('RemovedDataCardComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
 
-    // Old chart must be destroyed (stale canvas guard)
     expect(firstChart.destroy).toHaveBeenCalled();
-    // A new chart must be created for the current canvas
     expect(charts.length).toBeGreaterThan(1);
   });
 
@@ -378,7 +469,6 @@ describe('RemovedDataCardComponent', () => {
     expect(comp.allZero).toBe(true);
     expect(el.querySelector('.rdc-no-data')).not.toBeNull();
   });
-
 
   it('decision metric uses color #c2410c', async () => {
     await create({
@@ -439,7 +529,9 @@ describe('RemovedDataCardComponent', () => {
     expect(badges.length).toBe(4);
   });
 
-  it('chart datasets have tension: 0 (straight segments, no smoothing)', async () => {
+  // ── Bar chart specifics ───────────────────────────────────────────────────
+
+  it('chart type is bar (not line)', async () => {
     await create({
       getMetricIntervals: vi.fn().mockReturnValue(of([])),
       getMetricSum: vi.fn().mockReturnValue(of(makeSum(5))),
@@ -449,8 +541,45 @@ describe('RemovedDataCardComponent', () => {
     fixture.detectChanges();
 
     if (charts.length === 0) { return; }
+    expect(charts[0].type).toBe('bar');
+  });
+
+  it('zero-only series are excluded from chart datasets', async () => {
+    // Only process has data; decision/case/batch are all 0
+    let callNum = 0;
+    await create({
+      getMetricIntervals: vi.fn().mockImplementation(() => {
+        callNum++;
+        // First metric (process) gets a non-zero interval; rest get 0
+        return of(callNum === 1 ? [makeInterval(new Date().toISOString(), 10)] : []);
+      }),
+      getMetricSum: vi.fn().mockImplementation(() => {
+        return of(makeSum(callNum <= 1 ? 10 : 0));
+      }),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    if (charts.length === 0) { return; }
+    // Only datasets with at least one non-zero point should be drawn
     for (const ds of charts[0].data.datasets) {
-      expect((ds as any).tension).toBe(0);
+      expect((ds as any).data.some((v: number) => v !== 0)).toBe(true);
+    }
+  });
+
+  it('chart datasets have borderRadius: 4', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([makeInterval(new Date().toISOString(), 5)])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(5))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    if (charts.length === 0) { return; }
+    for (const ds of charts[0].data.datasets) {
+      expect((ds as any).borderRadius).toBe(4);
     }
   });
 
@@ -462,5 +591,36 @@ describe('RemovedDataCardComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('.rdc-period-seg')).not.toBeNull();
     expect(el.querySelector('.rdc-period-toggle')).toBeNull();
+  });
+
+  it('sum window and bar window are aligned: getMetricSum and getMetricIntervals use same start/end', async () => {
+    // The service calls must use the SAME start and end dates for both sum and intervals
+    // so that sum(bars) === total. We verify by checking the args are identical.
+    const capturedArgs: { sumArgs: any[][]; intervalArgs: any[][] } = { sumArgs: [], intervalArgs: [] };
+
+    await create({
+      getMetricIntervals: vi.fn().mockImplementation((...args: any[]) => {
+        capturedArgs.intervalArgs.push(args);
+        return of([]);
+      }),
+      getMetricSum: vi.fn().mockImplementation((...args: any[]) => {
+        capturedArgs.sumArgs.push(args);
+        return of(makeSum(0));
+      }),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    // For each metric (4 metrics), the first sum call (index 0–3) should use the same
+    // start and end as the corresponding interval call
+    const firstSumStart   = capturedArgs.sumArgs[0]?.[1] as Date | undefined;
+    const firstSumEnd     = capturedArgs.sumArgs[0]?.[2] as Date | undefined;
+    const firstIntervalStart = capturedArgs.intervalArgs[0]?.[1] as Date | undefined;
+    const firstIntervalEnd   = capturedArgs.intervalArgs[0]?.[2] as Date | undefined;
+
+    if (firstSumStart && firstIntervalStart) {
+      expect(firstSumStart.getTime()).toBe(firstIntervalStart.getTime());
+      expect(firstSumEnd!.getTime()).toBe(firstIntervalEnd!.getTime());
+    }
   });
 });

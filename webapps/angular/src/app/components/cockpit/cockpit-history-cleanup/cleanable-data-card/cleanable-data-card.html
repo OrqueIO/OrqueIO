@@ -53,6 +53,14 @@
 
   <!-- Content: toolbar + table -->
   @if (!loading && !error) {
+    @if (currentTab === 'case') {
+      <div class="cd-case-note" role="note">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="8"/><line x1="12" y1="12" x2="12" y2="16"/>
+        </svg>
+        <span>{{ 'cockpit.historyCleanup.cleanableData.caseNote' | translate }}</span>
+      </div>
+    }
     <div class="cd-content">
     <div class="cd-toolbar">
       <span class="cd-results-info">{{ 'cockpit.historyCleanup.cleanableData.showing' | translate }} {{ footerStart }} - {{ footerEnd }} {{ 'cockpit.historyCleanup.cleanableData.of' | translate }} {{ totalCount }}</span>

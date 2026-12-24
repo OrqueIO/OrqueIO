@@ -41,8 +41,8 @@ export interface CleanableCaseInstanceReportItem {
 export interface CleanableBatchReportItem {
   batchType: string;
   historyTimeToLive: number | null;
-  finishedBatchCount: number;
-  cleanableBatchCount: number;
+  finishedBatchesCount: number;
+  cleanableBatchesCount: number;
 }
 
 export interface HistoryCleanupConfiguration {

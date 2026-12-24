@@ -44,7 +44,9 @@ export type CleanupState =
 export function computeCleanupState(
   config: HistoryCleanupConfiguration,
   jobs: CleanupJob[],
-  now: Date
+  now: Date,
+  locale?: string,
+  timeZone?: string
 ): Exclude<CleanupState, { kind: 'loading' } | { kind: 'loadError' }> {
   if (!config.enabled) return { kind: 'disabled' };
 
@@ -58,7 +60,7 @@ export function computeCleanupState(
     if (j.dueDate === null) return true;
     if (new Date(j.dueDate).getTime() <= now.getTime()) return true;
     if (!hasWindow) return true;
-    return isTimeInWindow(config.batchWindowStartTime!, config.batchWindowEndTime!, now);
+    return isTimeInWindow(config.batchWindowStartTime!, config.batchWindowEndTime!, now, locale, timeZone);
   };
 
   if (activeJobs.some(isJobRunning)) return { kind: 'running' };
@@ -69,22 +71,64 @@ export function computeCleanupState(
     );
     const targetMs = futureJob
       ? new Date(futureJob.dueDate!).getTime()
-      : nextWindowStartMs(config.batchWindowStartTime!, now);
+      : nextWindowStartMs(config.batchWindowStartTime!, now, locale, timeZone);
     return {
       kind: 'scheduled',
       targetMs,
-      windowStart: formatWindowTime(config.batchWindowStartTime!),
-      windowEnd: formatWindowTime(config.batchWindowEndTime!)
+      windowStart: formatWindowTime(config.batchWindowStartTime!, locale, timeZone),
+      windowEnd: formatWindowTime(config.batchWindowEndTime!, locale, timeZone)
     };
   }
 
   return { kind: 'noSchedule' };
 }
 
-export function isTimeInWindow(start: string, end: string, now: Date): boolean {
-  const [sh, sm] = start.split(':').map(Number);
-  const [eh, em] = end.split(':').map(Number);
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+function parseWindowTime(isoOrTime: string): Date | null {
+  if (isoOrTime.includes('T')) {
+    return new Date(isoOrTime);
+  }
+  if (/[+\-]\d{2}:?\d{2}$/.test(isoOrTime) || isoOrTime.endsWith('Z')) {
+    const today = new Date().toISOString().slice(0, 10);
+    return new Date(`${today}T${isoOrTime}`);
+  }
+  return null;
+}
+
+function getMinutesInZone(d: Date, timeZone?: string): number {
+  if (!timeZone) return d.getHours() * 60 + d.getMinutes();
+  const parts = new Intl.DateTimeFormat('en', {
+    hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone
+  }).formatToParts(d);
+  return Number(parts.find(p => p.type === 'hour')?.value ?? 0) * 60
+       + Number(parts.find(p => p.type === 'minute')?.value ?? 0);
+}
+
+export function extractHHmm(
+  isoOrTime: string,
+  locale: string = typeof navigator !== 'undefined' ? (navigator.language || 'en-US') : 'en-US',
+  timeZone?: string
+): string {
+  const d = parseWindowTime(isoOrTime);
+  if (d === null || isNaN(d.getTime())) {
+    return isoOrTime.length >= 5 ? isoOrTime.substring(0, 5) : isoOrTime;
+  }
+  const dtf = new Intl.DateTimeFormat(locale, {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    ...(timeZone ? { timeZone } : {})
+  });
+  const parts = dtf.formatToParts(d);
+  const h = parts.find(p => p.type === 'hour')?.value ?? '00';
+  const m = parts.find(p => p.type === 'minute')?.value ?? '00';
+  return `${h}:${m}`;
+}
+
+export function isTimeInWindow(
+  start: string, end: string, now: Date,
+  locale?: string, timeZone?: string
+): boolean {
+  const [sh, sm] = extractHHmm(start, locale, timeZone).split(':').map(Number);
+  const [eh, em] = extractHHmm(end, locale, timeZone).split(':').map(Number);
+  const nowMin = getMinutesInZone(now, timeZone);
   const startMin = sh * 60 + sm;
   const endMin = eh * 60 + em;
   return startMin <= endMin
@@ -92,17 +136,21 @@ export function isTimeInWindow(start: string, end: string, now: Date): boolean {
     : nowMin >= startMin || nowMin < endMin;
 }
 
-function nextWindowStartMs(start: string, now: Date): number {
-  const [sh, sm] = start.split(':').map(Number);
+function nextWindowStartMs(
+  start: string, now: Date,
+  locale?: string, timeZone?: string
+): number {
+  const [sh, sm] = extractHHmm(start, locale, timeZone).split(':').map(Number);
   const targetMin = sh * 60 + sm;
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowMin = getMinutesInZone(now, timeZone);
   let diffMin = targetMin - nowMin;
   if (diffMin <= 0) diffMin += 24 * 60;
   return now.getTime() + diffMin * 60_000;
 }
 
-export function formatWindowTime(t: string): string {
-  return t.length >= 5 ? t.substring(0, 5) : t;
+export function formatWindowTime(t: string, locale?: string, timeZone?: string): string {
+  if (!t) return '';
+  return extractHHmm(t, locale, timeZone);
 }
 
 

@@ -54,9 +54,16 @@ const CASE_ITEM = {
 
 const BATCH_ITEM = {
   batchType: 'aPDeletion',
-  finishedBatchCount: 20,
-  cleanableBatchCount: 0,
+  finishedBatchesCount: 20,
+  cleanableBatchesCount: 0,
   historyTimeToLive: 14
+};
+
+const BATCH_ITEM_API = {
+  batchType: 'instance-deletion',
+  finishedBatchesCount: 1,
+  cleanableBatchesCount: 0,
+  historyTimeToLive: 0
 };
 
 describe('CleanableDataCardComponent', () => {
@@ -164,6 +171,25 @@ describe('CleanableDataCardComponent', () => {
     expect(comp.currentTab).toBe('batch');
     const headers = el.querySelectorAll('thead th');
     expect(headers.length).toBe(4);
+  });
+
+  it('batch tab uses finishedBatchesCount and cleanableBatchesCount from API', async () => {
+    await create({ getCleanableBatchReport: vi.fn().mockReturnValue(of([BATCH_ITEM_API])) });
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    expect(comp.items.length).toBe(1);
+    expect(comp.items[0].finished).toBe(1);
+    expect(comp.items[0].cleanable).toBe(0);
+  });
+
+  it('batch normalizeBatch falls back to raw batchType when translation key is missing', async () => {
+    const unknownBatch = { batchType: 'unknown-custom-type', finishedBatchesCount: 5, cleanableBatchesCount: 2, historyTimeToLive: 7 };
+    await create({ getCleanableBatchReport: vi.fn().mockReturnValue(of([unknownBatch])) });
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    expect(comp.items[0].name).toBe('unknown-custom-type');
   });
 
 
@@ -670,5 +696,24 @@ describe('CleanableDataCardComponent', () => {
     fixture.detectChanges();
     const badges = el.querySelectorAll('.cd-seg-badge');
     expect(badges.length).toBeGreaterThan(0);
+  });
+
+
+  it('case strategy note is visible in the Cases tab', async () => {
+    await create();
+    const caseTab = el.querySelectorAll('[role="tab"]')[2] as HTMLElement;
+    caseTab.click();
+    fixture.detectChanges();
+    expect(comp.currentTab).toBe('case');
+    expect(el.querySelector('.cd-case-note')).not.toBeNull();
+  });
+
+  it('case strategy note is absent in Process, Decision and Batch tabs', async () => {
+    await create();
+    for (const idx of [0, 1, 3]) {
+      (el.querySelectorAll('[role="tab"]')[idx] as HTMLElement).click();
+      fixture.detectChanges();
+      expect(el.querySelector('.cd-case-note')).toBeNull();
+    }
   });
 });

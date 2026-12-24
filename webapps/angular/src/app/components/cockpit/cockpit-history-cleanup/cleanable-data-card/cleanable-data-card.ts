@@ -381,13 +381,15 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
   private normalizeBatch(item: CleanableBatchReportItem): NormalizedItem {
     const typeKey = 'BATCH_TYPE_' + item.batchType.toUpperCase().replace(/-/g, '_');
+    const translated = this.translateSvc.instant(typeKey);
+    const name = translated === typeKey ? item.batchType : translated;
     const label = this.ttlLabel(item.historyTimeToLive);
     return {
       id: item.batchType,
       key: item.batchType,
-      name: this.translateSvc.instant(typeKey),
-      finished: item.finishedBatchCount,
-      cleanable: item.cleanableBatchCount,
+      name,
+      finished: item.finishedBatchesCount,
+      cleanable: item.cleanableBatchesCount,
       ttl: item.historyTimeToLive,
       ttlLabel: label,
       ttlAriaLabel: '',
