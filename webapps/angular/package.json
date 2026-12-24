@@ -67,7 +67,8 @@
     "minimatch": "^11.0.12",
     "glob": "^14.0.2",
     "cross-spawn": "^7.1.2",
-    "tar": "^8.1.7"
+    "tar": "^8.1.7",
+    "css-what": "^8.1.0"
   },
   "engines": {
     "node": ">=22"
