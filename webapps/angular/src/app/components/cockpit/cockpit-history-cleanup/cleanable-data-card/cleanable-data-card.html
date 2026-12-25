@@ -153,14 +153,9 @@
                     </div>
                   </th>
                   <td class="cd-tenant" [style.display]="hasTenant ? '' : 'none'">{{ item.tenantId ?? '—' }}</td>
-                  <td class="cd-num">{{ formatNumber(item.finished) }}</td>
+                  <td class="cd-num">{{ item.finished }}</td>
                   <td class="cd-num">
-                    <div class="cd-cleanable-cell">
-                      <span [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">{{ formatNumber(item.cleanable) }}</span>
-                      <div class="cd-cleanable-bar">
-                        <div class="cd-cleanable-fill" [style.width.%]="cleanableBarWidth(item)"></div>
-                      </div>
-                    </div>
+                    <span [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">{{ item.cleanable }}</span>
                   </td>
                   <td>
                     @if (item.ttl !== null) {
@@ -187,9 +182,9 @@
               @if (currentTab === 'batch') {
                 <tr>
                   <th scope="row" class="cd-name-cell">{{ item.name }}</th>
-                  <td class="cd-num">{{ formatNumber(item.finished) }}</td>
+                  <td class="cd-num">{{ item.finished }}</td>
                   <td class="cd-num" [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">
-                    {{ formatNumber(item.cleanable) }}
+                    {{ item.cleanable }}
                   </td>
                   <td><span class="cd-ttl-text">{{ item.ttlLabel }}</span></td>
                 </tr>

@@ -306,7 +306,7 @@ table.cd tbody tr:last-child th {
 .cd--has-tenant .cd-col-ttl     { width: 20%; }
 .cd--has-tenant .cd-col-actions { width: 13%; }
 
-table.cd th.cd-col-num { text-align: right; }
+table.cd th.cd-col-num { text-align: left; }
 
 /* Column widths (batch) */
 .cd-col-batch-type { width: 40%; }
@@ -395,10 +395,7 @@ a.cd-def-name:hover {
   color: #4b5563;
 }
 
-.cd-num {
-  font-variant-numeric: tabular-nums;
-}
-table.cd td.cd-num { text-align: right; font-variant-numeric: tabular-nums; }
+table.cd td.cd-num { text-align: left; }
 
 .cd-cleanable--pos {
   font-weight: 600;
@@ -465,29 +462,6 @@ table.cd td.cd-num { text-align: right; font-variant-numeric: tabular-nums; }
 .cd-action-btn:focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
-}
-
-/* Cleanable bar */
-.cd-cleanable-cell {
-  display: flex;
-  flex-direction: row;
-  gap: 8px;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.cd-cleanable-bar {
-  width: 72px;
-  height: 6px;
-  background: #eef1f5;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.cd-cleanable-fill {
-  height: 100%;
-  background: #2563eb;
-  border-radius: 999px;
 }
 
 /* TTL pill */

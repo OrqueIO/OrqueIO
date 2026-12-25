@@ -248,16 +248,6 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     this.reload$.next();
   }
 
-  formatNumber(n: number): string {
-    return n.toLocaleString(this.translateSvc.locale);
-  }
-
-  cleanableBarWidth(item: NormalizedItem): number {
-    if (item.cleanable === 0) return 0;
-    if (item.finished === 0) return 100;
-    return Math.max(2, Math.min(100, Math.round((item.cleanable / item.finished) * 100)));
-  }
-
   private loadPage(): Observable<PageResult> {
     const { compact, page, pageSize, sortOrder } = this;
     const firstResult = (page - 1) * pageSize;

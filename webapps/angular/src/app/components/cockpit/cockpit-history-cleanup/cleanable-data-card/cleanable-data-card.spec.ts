@@ -138,11 +138,21 @@ describe('CleanableDataCardComponent', () => {
     expect(svc.getCleanableProcessReportCount).toHaveBeenCalledWith(true);
   });
 
-  it('shows process row with formatted finished count', async () => {
+  it('shows process row finished count without thousands separator', async () => {
     await create();
     const cells = el.querySelectorAll('tbody tr td');
-    const finishedCell = Array.from(cells).find(c => c.textContent?.trim() === '1,200');
+    const finishedCell = Array.from(cells).find(c => c.textContent?.trim() === '1200');
     expect(finishedCell).not.toBeUndefined();
+  });
+
+  it('finished and cleanable display 1045 without thousands separator', async () => {
+    const item = { ...PROCESS_ITEM, finishedProcessInstanceCount: 1045, cleanableProcessInstanceCount: 1045 };
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(of([item])),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 1 }))
+    });
+    const matches = Array.from(el.querySelectorAll('tbody tr td')).filter(c => c.textContent?.trim() === '1045');
+    expect(matches.length).toBeGreaterThanOrEqual(2);
   });
 
 
@@ -672,23 +682,24 @@ describe('CleanableDataCardComponent', () => {
     expect(el.querySelector('.cd-ttl-pill')).not.toBeNull();
   });
 
-  it('cleanable bar fill element exists in cleanable cell', async () => {
+  it('cleanable number is displayed (no bar elements)', async () => {
     await create();
-    expect(el.querySelector('.cd-cleanable-bar')).not.toBeNull();
-    expect(el.querySelector('.cd-cleanable-fill')).not.toBeNull();
+    expect(el.querySelector('.cd-cleanable-bar')).toBeNull();
+    expect(el.querySelector('.cd-cleanable-fill')).toBeNull();
+    const pos = el.querySelector('.cd-cleanable--pos');
+    expect(pos).not.toBeNull();
+    expect(pos?.textContent?.trim()).toBe('50');
   });
 
-  it('cleanableBarWidth returns 0 when cleanable is 0', async () => {
-    await create();
-    const item = comp.items[0];
-    const zeroItem = { ...item, cleanable: 0 };
-    expect(comp.cleanableBarWidth(zeroItem)).toBe(0);
-  });
-
-  it('cleanableBarWidth returns at least 2 when cleanable > 0', async () => {
-    await create();
-    const item = comp.items[0];
-    expect(comp.cleanableBarWidth(item)).toBeGreaterThanOrEqual(2);
+  it('cleanable number is displayed when finished=0 and cleanable>0', async () => {
+    const edgeItem = { ...PROCESS_ITEM, finishedProcessInstanceCount: 0, cleanableProcessInstanceCount: 7 };
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(of([edgeItem])),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 1 }))
+    });
+    const pos = el.querySelector('.cd-cleanable--pos');
+    expect(pos).not.toBeNull();
+    expect(pos?.textContent?.trim()).toBe('7');
   });
 
   it('tab badge appears after tabCounts are loaded', async () => {
