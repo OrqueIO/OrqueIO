@@ -69,6 +69,9 @@
             <span class="cs-state-badge cs-state-badge--{{ state.kind }}">{{ stateBadgeKey | translate }}</span>
           }
         </div>
+        @if (state.kind === 'disabled' && stateSubtitle) {
+          <span class="cs-info-row">{{ stateSubtitle }}</span>
+        }
         @if (cleanupWindowLine || cleanupEnabledLine) {
           <div class="cs-info-rows">
             @if (cleanupWindowLine) {

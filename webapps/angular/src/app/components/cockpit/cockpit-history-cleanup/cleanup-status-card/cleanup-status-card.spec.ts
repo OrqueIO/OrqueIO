@@ -747,14 +747,30 @@ describe('CleanupStatusCardComponent', () => {
       fixture.detectChanges();
       expect(comp.cleanupEnabledLine).toContain('historyEnabled');
     });
-
-    it('returns historyDisabled key when config.enabled=false', async () => {
-      await create({}, of(CFG_DISABLED), of([]));
-      fixture.detectChanges();
-      expect(comp.cleanupEnabledLine).toContain('historyDisabled');
-    });
   });
 
+
+  it('disabled state: subtitle present, info rows absent, button disabled with tooltip', async () => {
+    await create({}, of(CFG_DISABLED), of([]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('disabled');
+    const subtitle = fixture.nativeElement.querySelector('.cs-info-row');
+    expect(subtitle).not.toBeNull();
+    expect(subtitle?.textContent).toContain('disabled.subtitle');
+    expect(fixture.nativeElement.querySelector('.cs-info-rows')).toBeNull();
+    const btn = fixture.nativeElement.querySelector('.cs-btn') as HTMLButtonElement;
+    expect(btn?.disabled).toBe(true);
+    const wrapper = fixture.nativeElement.querySelector('.cs-btn-wrapper');
+    expect(wrapper?.getAttribute('title')).toContain('disabledEngine');
+  });
+
+  it('scheduled state: info rows are present', async () => {
+    const job = makeJob({ dueDate: FUTURE_DUE });
+    await create({}, of(CFG_ENABLED), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('scheduled');
+    expect(fixture.nativeElement.querySelector('.cs-info-rows')).not.toBeNull();
+  });
 
   describe('icon box state class', () => {
     it('icon box has cs-icon-box--scheduled class in scheduled state', async () => {

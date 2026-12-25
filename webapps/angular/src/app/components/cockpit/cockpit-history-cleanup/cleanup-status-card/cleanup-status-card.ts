@@ -306,7 +306,7 @@ export class CleanupStatusCardComponent implements OnInit {
   }
 
   get cleanupWindowLine(): string {
-    if (this.state.kind === 'loading' || this.state.kind === 'loadError' || !this.rawConfig) return '';
+    if (this.state.kind === 'loading' || this.state.kind === 'loadError' || this.state.kind === 'disabled' || !this.rawConfig) return '';
     const windowStr = (this.rawConfig.batchWindowStartTime && this.rawConfig.batchWindowEndTime)
       ? `${formatWindowTime(this.rawConfig.batchWindowStartTime)} – ${formatWindowTime(this.rawConfig.batchWindowEndTime)}`
       : this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.windowNotConfigured');
@@ -314,10 +314,8 @@ export class CleanupStatusCardComponent implements OnInit {
   }
 
   get cleanupEnabledLine(): string {
-    if (this.state.kind === 'loading' || this.state.kind === 'loadError' || !this.rawConfig) return '';
-    return this.rawConfig.enabled
-      ? this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyEnabled')
-      : this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyDisabled');
+    if (this.state.kind === 'loading' || this.state.kind === 'loadError' || this.state.kind === 'disabled' || !this.rawConfig) return '';
+    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyEnabled');
   }
 
   formatRelativeTime(targetMs: number): string {
