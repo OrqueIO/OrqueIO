@@ -29,6 +29,7 @@ import {
   CleanableBatchReportItem
 } from '../history-cleanup.service';
 import { TtlEditDialogComponent } from './ttl-edit-dialog/ttl-edit-dialog';
+import { BATCH_TYPE_LABELS } from '../../../../models/cockpit/batch.model';
 
 export type TabKey = 'process' | 'decision' | 'case' | 'batch';
 
@@ -370,9 +371,10 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
   }
 
   private normalizeBatch(item: CleanableBatchReportItem): NormalizedItem {
-    const typeKey = 'BATCH_TYPE_' + item.batchType.toUpperCase().replace(/-/g, '_');
-    const translated = this.translateSvc.instant(typeKey);
-    const name = translated === typeKey ? item.batchType : translated;
+    const i18nKey = BATCH_TYPE_LABELS[item.batchType]
+      ?? ('BATCH_TYPE_' + item.batchType.toUpperCase().replace(/-/g, '_'));
+    const translated = this.translateSvc.instant(i18nKey);
+    const name = translated === i18nKey ? item.batchType : translated;
     const label = this.ttlLabel(item.historyTimeToLive);
     return {
       id: item.batchType,

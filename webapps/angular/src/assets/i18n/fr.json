@@ -205,6 +205,7 @@
   "cockpit.historyCleanup.cleanableData.showing": "Affichage de",
   "cockpit.historyCleanup.cleanableData.of": "sur",
   "cockpit.historyCleanup.cleanableData.neverCleaned": "jamais nettoyé",
+  "cockpit.historyCleanup.cleanableData.batch.ttlTooltip": "Défini dans la configuration du moteur.",
   "cockpit.historyCleanup.cleanableData.empty.process": "Aucune définition de processus nettoyable",
   "cockpit.historyCleanup.cleanableData.empty.processAll": "Aucune définition de processus",
   "cockpit.historyCleanup.cleanableData.empty.decision": "Aucune définition de décision nettoyable",

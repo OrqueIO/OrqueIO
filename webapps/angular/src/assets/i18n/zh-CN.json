@@ -261,6 +261,7 @@
   "cockpit.historyCleanup.cleanableData.showing": "显示",
   "cockpit.historyCleanup.cleanableData.of": "共",
   "cockpit.historyCleanup.cleanableData.neverCleaned": "从未清理",
+  "cockpit.historyCleanup.cleanableData.batch.ttlTooltip": "在引擎配置中设置。",
   "cockpit.historyCleanup.cleanableData.empty.process": "无可清理的流程定义",
   "cockpit.historyCleanup.cleanableData.empty.processAll": "无流程定义",
   "cockpit.historyCleanup.cleanableData.empty.decision": "无可清理的决策定义",

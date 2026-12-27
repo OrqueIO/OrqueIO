@@ -455,15 +455,15 @@ describe('CleanableDataCardComponent', () => {
   });
 
 
-  it('batch TTL is plain text, not a button', async () => {
+  it('batch TTL is a pill, not a button', async () => {
     await create();
     const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
     batchTab.click();
     fixture.detectChanges();
     const actionBtn = el.querySelector('.cd-action-btn');
-    const ttlText = el.querySelector('.cd-ttl-text');
+    const ttlPill = el.querySelector('.cd-ttl-pill');
     expect(actionBtn).toBeNull();
-    expect(ttlText).not.toBeNull();
+    expect(ttlPill).not.toBeNull();
   });
 
 
@@ -612,7 +612,6 @@ describe('CleanableDataCardComponent', () => {
     batchTab.click();
     fixture.detectChanges();
     expect(el.querySelector('.cd-action-btn')).toBeNull();
-    expect(el.querySelector('.cd-ttl-text')).not.toBeNull();
   });
 
 
@@ -726,5 +725,78 @@ describe('CleanableDataCardComponent', () => {
       fixture.detectChanges();
       expect(el.querySelector('.cd-case-note')).toBeNull();
     }
+  });
+
+  it('batch: instance-update-suspension-state uses BATCH_TYPE_SUSPENSION i18n key (not raw generation)', async () => {
+    const customInstant = (key: string) =>
+      key === 'BATCH_TYPE_SUSPENSION' ? 'Process Instance State Change' : key;
+    svc = { ...makeSvc(), getCleanableBatchReport: vi.fn().mockReturnValue(of([{
+      batchType: 'instance-update-suspension-state',
+      finishedBatchesCount: 5,
+      cleanableBatchesCount: 1,
+      historyTimeToLive: 7
+    }])) };
+    await TestBed.configureTestingModule({
+      imports: [CleanableDataCardComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: TranslateService,
+          useValue: { currentLang$: of('en'), locale: 'en-US', instant: customInstant }
+        },
+        { provide: HistoryCleanupService, useValue: svc }
+      ],
+      schemas: [NO_ERRORS_SCHEMA]
+    }).compileComponents();
+    fixture = TestBed.createComponent(CleanableDataCardComponent);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    const nameCell = el.querySelector('th.cd-name-cell');
+    expect(nameCell?.textContent?.trim()).toBe('Process Instance State Change');
+  });
+
+  it('batch: unknown type falls back to raw batchType string', async () => {
+    await create({
+      getCleanableBatchReport: vi.fn().mockReturnValue(of([{
+        batchType: 'my-custom-type',
+        finishedBatchesCount: 3,
+        cleanableBatchesCount: 0,
+        historyTimeToLive: 1
+      }]))
+    });
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    const nameCell = el.querySelector('th.cd-name-cell');
+    expect(nameCell?.textContent?.trim()).toBe('my-custom-type');
+  });
+
+  it('batch: TTL pill has title tooltip attribute', async () => {
+    await create();
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    const pill = el.querySelector('.cd-ttl-pill') as HTMLElement;
+    expect(pill).not.toBeNull();
+    expect(pill.getAttribute('title')).toBe('cockpit.historyCleanup.cleanableData.batch.ttlTooltip');
+  });
+
+  it('batch: not-set badge shown when TTL is null', async () => {
+    await create({
+      getCleanableBatchReport: vi.fn().mockReturnValue(of([{
+        batchType: 'instance-deletion',
+        finishedBatchesCount: 2,
+        cleanableBatchesCount: 0,
+        historyTimeToLive: null
+      }]))
+    });
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.cd-badge-never')).not.toBeNull();
+    expect(el.querySelector('.cd-ttl-pill')).toBeNull();
   });
 });

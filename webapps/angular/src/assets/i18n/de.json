@@ -244,6 +244,7 @@
   "cockpit.historyCleanup.cleanableData.showing": "Anzeige",
   "cockpit.historyCleanup.cleanableData.of": "von",
   "cockpit.historyCleanup.cleanableData.neverCleaned": "nie bereinigt",
+  "cockpit.historyCleanup.cleanableData.batch.ttlTooltip": "In der Engine-Konfiguration festgelegt.",
   "cockpit.historyCleanup.cleanableData.empty.process": "Keine bereinigbaren Prozessdefinitionen",
   "cockpit.historyCleanup.cleanableData.empty.processAll": "Keine Prozessdefinitionen",
   "cockpit.historyCleanup.cleanableData.empty.decision": "Keine bereinigbaren Entscheidungsdefinitionen",

@@ -186,7 +186,21 @@
                   <td class="cd-num" [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">
                     {{ item.cleanable }}
                   </td>
-                  <td><span class="cd-ttl-text">{{ item.ttlLabel }}</span></td>
+                  <td>
+                    @if (item.ttl !== null) {
+                      <span class="cd-ttl-pill" [title]="'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        {{ item.ttlLabel }}
+                        <span class="cd-sr-only">{{ 'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate }}</span>
+                      </span>
+                    } @else {
+                      <span class="cd-badge-never" [title]="'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate">
+                        <span class="cd-badge-dot" aria-hidden="true"></span>
+                        {{ item.ttlLabel }} · {{ 'cockpit.historyCleanup.cleanableData.neverCleaned' | translate }}
+                        <span class="cd-sr-only">{{ 'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate }}</span>
+                      </span>
+                    }
+                  </td>
                 </tr>
               }
 

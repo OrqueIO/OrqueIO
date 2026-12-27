@@ -261,6 +261,7 @@
   "cockpit.historyCleanup.cleanableData.showing": "Showing",
   "cockpit.historyCleanup.cleanableData.of": "of",
   "cockpit.historyCleanup.cleanableData.neverCleaned": "never cleaned",
+  "cockpit.historyCleanup.cleanableData.batch.ttlTooltip": "Set in the engine configuration.",
   "cockpit.historyCleanup.cleanableData.empty.process": "No cleanable process definitions",
   "cockpit.historyCleanup.cleanableData.empty.processAll": "No process definitions",
   "cockpit.historyCleanup.cleanableData.empty.decision": "No cleanable decision definitions",
