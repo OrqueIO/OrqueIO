@@ -36,6 +36,23 @@
         <artifactId>httpcore5-h2</artifactId>
         <version>${version.httpcore5}</version>
       </dependency>
+      <!-- Tomcat is managed here, before the Spring Boot BOM, because the Tomcat version in
+           Spring Boot 3.5.11 (10.1.52) is affected by CVE-2026-118028. Same pattern as httpclient5. -->
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-core</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-el</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-websocket</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
       <dependency>
         <!-- Import dependency management from Spring Boot -->
         <groupId>org.springframework.boot</groupId>
