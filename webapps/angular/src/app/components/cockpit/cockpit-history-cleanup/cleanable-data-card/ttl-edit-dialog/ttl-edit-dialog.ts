@@ -66,6 +66,10 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
     this.mode = this.item.ttl !== null ? 'update' : 'clear';
     this.daysStr = this.item.ttl !== null ? String(this.item.ttl) : '';
 
+    this.translateSvc.currentLang$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.cdr.markForCheck());
+
     if (this.item.kind !== 'batch' && this.item.key) {
       this.svc.getSiblingDefinitions(
         this.item.kind as DefinitionKind,

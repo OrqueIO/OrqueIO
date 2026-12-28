@@ -94,9 +94,12 @@ describe('computeCleanupState', () => {
     expect(r.kind).toBe('running');
   });
 
-  it('returns running when no window and non-suspended job has future dueDate', () => {
+  it('returns noSchedule with nextJobDueDate when no window and non-suspended job has future dueDate', () => {
     const r = computeCleanupState(CFG_NO_WINDOW, [makeJob({ dueDate: FUTURE_DUE_FIXED })], NOW_OUTSIDE_WINDOW);
-    expect(r.kind).toBe('running');
+    expect(r.kind).toBe('noSchedule');
+    if (r.kind === 'noSchedule') {
+      expect(r.nextJobDueDate).toBe(FUTURE_DUE_FIXED);
+    }
   });
 
   it('returns running when now is inside the window', () => {
@@ -656,10 +659,23 @@ describe('CleanupStatusCardComponent', () => {
     expect(comp.stateTitle).toContain('state.disabled');
   });
 
-  it('stateTitle returns key string for noSchedule state', async () => {
+  it('stateTitle returns key string for noSchedule state (no jobs)', async () => {
     await create({}, of(CFG_NO_WINDOW), of([]));
     fixture.detectChanges();
     expect(comp.stateTitle).toContain('state.noSchedule');
+    expect(comp.stateTitle).not.toContain('WithJob');
+  });
+
+  it('stateTitle returns noScheduleWithJob when noSchedule state has nextJobDueDate', async () => {
+    const futureDue = new Date(Date.now() + 10 * 60_000).toISOString();
+    const job = makeJob({ dueDate: futureDue });
+    await create({}, of(CFG_NO_WINDOW), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('noSchedule');
+    if (comp.state.kind === 'noSchedule') {
+      expect(comp.state.nextJobDueDate).not.toBeNull();
+    }
+    expect(comp.stateTitle).toContain('state.noScheduleWithJob');
   });
 
   it('stateTitle returns key string with params for scheduled state', async () => {
@@ -712,6 +728,14 @@ describe('CleanupStatusCardComponent', () => {
       await create({ getCleanupConfiguration: vi.fn().mockReturnValue(slow$) });
       expect(comp.state.kind).toBe('loading');
       expect(comp.stateBadgeKey).toBe('');
+    });
+
+    it('returns active for running state', async () => {
+      const job = makeJob({ dueDate: null });
+      await create({}, of(CFG_NO_WINDOW), of([job]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('running');
+      expect(comp.stateBadgeKey).toContain('badge.active');
     });
   });
 
@@ -770,6 +794,93 @@ describe('CleanupStatusCardComponent', () => {
     fixture.detectChanges();
     expect(comp.state.kind).toBe('scheduled');
     expect(fixture.nativeElement.querySelector('.cs-info-rows')).not.toBeNull();
+  });
+
+  it('running state: button is enabled (not disabled)', async () => {
+    const job = makeJob({ dueDate: null });
+    await create({}, of(CFG_NO_WINDOW), of([job]));
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('running');
+    const btn = fixture.nativeElement.querySelector('.cs-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    expect(btn?.disabled).toBe(false);
+  });
+
+  describe('runningNextPassLine', () => {
+    it('returns nextPassNow when dueDate is null', async () => {
+      const job = makeJob({ dueDate: null });
+      await create({}, of(CFG_NO_WINDOW), of([job]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('running');
+      expect(comp.runningNextPassLine).toContain('nextPassNow');
+    });
+
+    it('returns nextPassNow when dueDate is in the past', async () => {
+      const job = makeJob({ dueDate: PAST_DUE_FIXED });
+      await create({}, of(CFG_ENABLED), of([job]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('running');
+      expect(comp.runningNextPassLine).toContain('nextPassNow');
+    });
+
+    it('returns formatted time key when dueDate is in the future', async () => {
+      const futureDue = new Date(Date.now() + 10 * 60_000).toISOString();
+      await create();
+      fixture.detectChanges();
+      comp.state = { kind: 'running', dueDate: futureDue };
+      expect(comp.runningNextPassLine).toContain('info.nextPass');
+    });
+
+    it('returns empty string when state is not running', async () => {
+      await create({}, of(CFG_NO_WINDOW), of([]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('noSchedule');
+      expect(comp.runningNextPassLine).toBe('');
+    });
+  });
+
+  describe('noScheduleNextPassLine', () => {
+    it('returns empty string when nextJobDueDate is null (no jobs)', async () => {
+      await create({}, of(CFG_NO_WINDOW), of([]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('noSchedule');
+      expect(comp.noScheduleNextPassLine).toBe('');
+    });
+
+    it('returns formatted time key when nextJobDueDate is in the future', async () => {
+      const futureDue = new Date(Date.now() + 10 * 60_000).toISOString();
+      const job = makeJob({ dueDate: futureDue });
+      await create({}, of(CFG_NO_WINDOW), of([job]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('noSchedule');
+      if (comp.state.kind === 'noSchedule') {
+        expect(comp.state.nextJobDueDate).toBe(futureDue);
+      }
+      expect(comp.noScheduleNextPassLine).toContain('info.nextPass');
+    });
+
+    it('returns nextPassNow when nextJobDueDate is in the past (state set directly)', async () => {
+      await create();
+      fixture.detectChanges();
+      const pastDue = new Date(Date.now() - 60_000).toISOString();
+      comp.state = { kind: 'noSchedule', nextJobDueDate: pastDue };
+      expect(comp.noScheduleNextPassLine).toContain('nextPassNow');
+    });
+
+    it('returns empty string when state is not noSchedule', async () => {
+      await create({}, of(CFG_DISABLED), of([]));
+      fixture.detectChanges();
+      expect(comp.state.kind).toBe('disabled');
+      expect(comp.noScheduleNextPassLine).toBe('');
+    });
+  });
+
+  it('calls markForCheck when language changes', async () => {
+    await create({}, of(CFG_DISABLED), of([]));
+    fixture.detectChanges();
+    const spy = vi.spyOn(comp['cdr'], 'markForCheck');
+    langSubject.next('fr');
+    expect(spy).toHaveBeenCalled();
   });
 
   describe('icon box state class', () => {

@@ -73,6 +73,7 @@ describe('CleanableDataCardComponent', () => {
   let comp: CleanableDataCardComponent;
   let el: HTMLElement;
   let svc: ReturnType<typeof makeSvc>;
+  let langSubject: Subject<string>;
 
   function makeSvc() {
     return {
@@ -89,6 +90,7 @@ describe('CleanableDataCardComponent', () => {
   }
 
   async function create(override?: Partial<ReturnType<typeof makeSvc>>): Promise<void> {
+    langSubject = new Subject<string>();
     svc = { ...makeSvc(), ...override };
     await TestBed.configureTestingModule({
       imports: [CleanableDataCardComponent],
@@ -97,7 +99,7 @@ describe('CleanableDataCardComponent', () => {
         {
           provide: TranslateService,
           useValue: {
-            currentLang$: of('en'),
+            currentLang$: langSubject.asObservable(),
             locale: 'en-US',
             instant: (key: string, params?: Record<string, string>) =>
               params ? `${key}(${JSON.stringify(params)})` : key
@@ -798,5 +800,18 @@ describe('CleanableDataCardComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('.cd-badge-never')).not.toBeNull();
     expect(el.querySelector('.cd-ttl-pill')).toBeNull();
+  });
+
+  it('does NOT re-fetch on language change: re-normalizes items in place (no REST call)', async () => {
+    await create();
+    fixture.detectChanges();
+    const callsBefore = (svc.getCleanableProcessReport as ReturnType<typeof vi.fn>).mock.calls.length;
+    langSubject.next('fr');
+    fixture.detectChanges();
+    // No new REST call
+    expect((svc.getCleanableProcessReport as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+    // Items still present and re-normalized with new locale
+    expect(comp.items.length).toBeGreaterThan(0);
+    expect(comp.items[0].ttlLabel).toContain('ttl.days');
   });
 });

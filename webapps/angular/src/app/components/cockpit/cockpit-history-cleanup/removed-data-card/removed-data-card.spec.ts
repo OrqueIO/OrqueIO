@@ -2,7 +2,7 @@ import 'zone.js';
 import 'zone.js/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NEVER, of, Subject, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 // Mock Chart.js before any imports that use it
 const charts = vi.hoisted(() => [] as any[]);
@@ -271,9 +271,11 @@ describe('RemovedDataCardComponent', () => {
   let comp: RemovedDataCardComponent;
   let el: HTMLElement;
   let svc: ReturnType<typeof makeSvc>;
+  let langSubject: Subject<string>;
 
   async function create(svcOverrides: Partial<Record<string, any>> = {}): Promise<void> {
     charts.length = 0;
+    langSubject = new Subject<string>();
     svc = makeSvc(svcOverrides);
 
     HTMLCanvasElement.prototype.getContext = vi.fn().mockImplementation(function(this: HTMLCanvasElement) {
@@ -286,7 +288,7 @@ describe('RemovedDataCardComponent', () => {
         { provide: HistoryCleanupService, useValue: svc },
         {
           provide: TranslateService,
-          useValue: { instant: translate, locale: 'en-US', currentLang$: NEVER }
+          useValue: { instant: translate, locale: 'en-US', currentLang$: langSubject.asObservable() }
         },
       ],
       schemas: [NO_ERRORS_SCHEMA],
@@ -591,6 +593,29 @@ describe('RemovedDataCardComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('.rdc-period-seg')).not.toBeNull();
     expect(el.querySelector('.rdc-period-toggle')).toBeNull();
+  });
+
+  it('does NOT re-fetch on language change: recomputes evolution and updates chart in place', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const callsBefore = (svc.getMetricIntervals as ReturnType<typeof vi.fn>).mock.calls.length;
+    langSubject.next('fr');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    // No new REST call
+    expect((svc.getMetricIntervals as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+    // Metrics still present (re-computed with new lang)
+    expect(comp.metrics.length).toBe(4);
+    // Chart.update() was called if a chart exists
+    if (charts.length > 0) {
+      expect(charts[charts.length - 1].update).toHaveBeenCalled();
+    }
   });
 
   it('sum window and bar window are aligned: getMetricSum and getMetricIntervals use same start/end', async () => {

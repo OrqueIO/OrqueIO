@@ -33,6 +33,12 @@ import { BATCH_TYPE_LABELS } from '../../../../models/cockpit/batch.model';
 
 export type TabKey = 'process' | 'decision' | 'case' | 'batch';
 
+type RawPageItem =
+  | CleanableProcessInstanceReportItem
+  | CleanableDecisionInstanceReportItem
+  | CleanableCaseInstanceReportItem
+  | CleanableBatchReportItem;
+
 export interface NormalizedItem {
   id: string;
   key: string;
@@ -51,6 +57,8 @@ export interface NormalizedItem {
 
 interface PageResult {
   items: NormalizedItem[];
+  rawItems: RawPageItem[];
+  tab: TabKey;
   totalCount: number;
 }
 
@@ -91,6 +99,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
   tabCounts: Partial<Record<TabKey, number>> = {};
 
   private reload$ = new Subject<void>();
+  private rawPage: { items: RawPageItem[]; tab: TabKey } | null = null;
 
   get footerStart(): number {
     return this.totalCount === 0 ? 0 : (this.page - 1) * this.pageSize + 1;
@@ -155,6 +164,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
       this.loading = false;
       this.items = result.items;
       this.totalCount = result.totalCount;
+      this.rawPage = { items: result.rawItems, tab: result.tab };
       this.cdr.markForCheck();
     });
 
@@ -172,6 +182,13 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
       this.tabCounts = { process: counts.process.count, decision: counts.decision.count, case: counts.case.count, batch: counts.batch.count };
       this.cdr.markForCheck();
     });
+
+    this.translateSvc.currentLang$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.renormalizePage();
+        this.cdr.markForCheck();
+      });
 
     this.reload$.next();
   }
@@ -260,6 +277,8 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
           count: this.svc.getCleanableProcessReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeProcess(i)),
+          rawItems: r.items as RawPageItem[],
+          tab: 'process' as TabKey,
           totalCount: r.count.count
         })));
 
@@ -269,6 +288,8 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
           count: this.svc.getCleanableDecisionReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeDecision(i)),
+          rawItems: r.items as RawPageItem[],
+          tab: 'decision' as TabKey,
           totalCount: r.count.count
         })));
 
@@ -278,6 +299,8 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
           count: this.svc.getCleanableCaseReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeCase(i)),
+          rawItems: r.items as RawPageItem[],
+          tab: 'case' as TabKey,
           totalCount: r.count.count
         })));
 
@@ -287,9 +310,23 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
           count: this.svc.getCleanableBatchReportCount(compact)
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeBatch(i)),
+          rawItems: r.items as RawPageItem[],
+          tab: 'batch' as TabKey,
           totalCount: r.count.count
         })));
     }
+  }
+
+  private renormalizePage(): void {
+    if (!this.rawPage) return;
+    this.items = this.rawPage.items.map(raw => {
+      switch (this.rawPage!.tab) {
+        case 'process':  return this.normalizeProcess(raw as CleanableProcessInstanceReportItem);
+        case 'decision': return this.normalizeDecision(raw as CleanableDecisionInstanceReportItem);
+        case 'case':     return this.normalizeCase(raw as CleanableCaseInstanceReportItem);
+        case 'batch':    return this.normalizeBatch(raw as CleanableBatchReportItem);
+      }
+    });
   }
 
   private ttlLabel(ttl: number | null): string {

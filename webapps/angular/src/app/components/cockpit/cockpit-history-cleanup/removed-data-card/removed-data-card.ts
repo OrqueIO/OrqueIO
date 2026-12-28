@@ -125,6 +125,21 @@ export function aggregateToPoints(intervals: MetricInterval[], firstBucketMs: nu
   return result;
 }
 
+interface RawMetricResult {
+  processIntervals: MetricInterval[];
+  decisionIntervals: MetricInterval[];
+  caseIntervals: MetricInterval[];
+  batchIntervals: MetricInterval[];
+  processSum: MetricSum;
+  decisionSum: MetricSum;
+  caseSum: MetricSum;
+  batchSum: MetricSum;
+  processPrev: MetricSum;
+  decisionPrev: MetricSum;
+  casePrev: MetricSum;
+  batchPrev: MetricSum;
+}
+
 export function computeEvolution(curr: number, prev: number, periodLabel: string, translate: (key: string, params?: Record<string, string>) => string): string {
   if (prev === 0 && curr === 0) {
     return translate('cockpit.historyCleanup.removedData.evolution.same', { period: periodLabel });
@@ -180,6 +195,9 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
   // Shared with the ticks.callback arrow function (updated before every chart.update())
   private chartLabels: string[] = [];
   private chartVisibleIndices = new Set<number>();
+
+  private rawResult: RawMetricResult | null = null;
+  private rawCfg: { firstBucketMs: number; intervalSec: number; periodCfg: Omit<PeriodConfig, 'key'> } | null = null;
 
   private reload$ = new Subject<void>();
 
@@ -262,37 +280,41 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
       const now = Date.now();
       const cfg = getPeriodConfig(this.activePeriod, now);
       const periodCfg = PERIOD_CONFIGS[this.activePeriod];
-      const periodLabel = this.translate.instant(`cockpit.historyCleanup.removedData.evolution.period.${this.activePeriod}`);
 
-      const buildMetric = (
-        key: 'process' | 'decision' | 'case' | 'batch',
-        intervals: MetricInterval[],
-        sum: MetricSum,
-        prev: MetricSum
-      ): MetricData => ({
-        key,
-        labelKey: `cockpit.historyCleanup.removedData.metric.${key}`,
-        color: COLORS[key],
-        iconBg: ICON_BG[key],
-        borderWidth: key === 'process' ? 2.5 : 2,
-        total: sum.result,
-        evolution: computeEvolution(sum.result, prev.result, periodLabel, (k, p) => this.translate.instant(k, p)),
-        evolutionDir: sum.result > prev.result ? 'up' : sum.result < prev.result ? 'down' : 'same',
-        points: aggregateToPoints(intervals, cfg.firstBucketMs, cfg.intervalSec, periodCfg.points),
-      });
+      this.rawResult = result;
+      this.rawCfg = { firstBucketMs: cfg.firstBucketMs, intervalSec: cfg.intervalSec, periodCfg };
 
-      this.metrics = [
-        buildMetric('process',  result.processIntervals,  result.processSum,  result.processPrev),
-        buildMetric('decision', result.decisionIntervals, result.decisionSum, result.decisionPrev),
-        buildMetric('case',     result.caseIntervals,     result.caseSum,     result.casePrev),
-        buildMetric('batch',    result.batchIntervals,    result.batchSum,    result.batchPrev),
-      ];
+      this.buildMetrics(result, cfg.firstBucketMs, cfg.intervalSec, periodCfg);
       this.allZero = this.metrics.every(m => m.total === 0);
       this.loading = false;
       this.cdr.markForCheck();
 
       this.scheduleChartUpdate(cfg.firstBucketMs, cfg.intervalSec, periodCfg);
     });
+
+    this.translate.currentLang$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (!this.rawResult || !this.rawCfg) return;
+        const { firstBucketMs, intervalSec, periodCfg } = this.rawCfg;
+        this.buildMetrics(this.rawResult, firstBucketMs, intervalSec, periodCfg);
+        this.allZero = this.metrics.every(m => m.total === 0);
+        this.chartLabels = buildChartLabels(firstBucketMs, intervalSec, periodCfg.points, periodCfg.labelFormat, this.translate.locale);
+        if (this.chart) {
+          this.chart.data.labels = this.chartLabels;
+          this.chart.data.datasets = this.metrics
+            .filter(m => m.points.some(v => v !== 0))
+            .map(m => ({
+              label: this.translate.instant(m.labelKey),
+              data: m.points,
+              backgroundColor: m.color,
+              borderRadius: 4,
+              borderWidth: 0,
+            })) as never[];
+          this.chart.update('none');
+        }
+        this.cdr.markForCheck();
+      });
 
     this.reload$.next();
   }
@@ -314,6 +336,32 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
 
   retry(): void {
     this.reload$.next();
+  }
+
+  private buildMetrics(result: RawMetricResult, firstBucketMs: number, intervalSec: number, periodCfg: Omit<PeriodConfig, 'key'>): void {
+    const periodLabel = this.translate.instant(`cockpit.historyCleanup.removedData.evolution.period.${this.activePeriod}`);
+    const build = (
+      key: 'process' | 'decision' | 'case' | 'batch',
+      intervals: MetricInterval[],
+      sum: MetricSum,
+      prev: MetricSum
+    ): MetricData => ({
+      key,
+      labelKey: `cockpit.historyCleanup.removedData.metric.${key}`,
+      color: COLORS[key],
+      iconBg: ICON_BG[key],
+      borderWidth: key === 'process' ? 2.5 : 2,
+      total: sum.result,
+      evolution: computeEvolution(sum.result, prev.result, periodLabel, (k, p) => this.translate.instant(k, p)),
+      evolutionDir: sum.result > prev.result ? 'up' : sum.result < prev.result ? 'down' : 'same',
+      points: aggregateToPoints(intervals, firstBucketMs, intervalSec, periodCfg.points),
+    });
+    this.metrics = [
+      build('process',  result.processIntervals,  result.processSum,  result.processPrev),
+      build('decision', result.decisionIntervals, result.decisionSum, result.decisionPrev),
+      build('case',     result.caseIntervals,     result.caseSum,     result.casePrev),
+      build('batch',    result.batchIntervals,    result.batchSum,    result.batchPrev),
+    ];
   }
 
   private scheduleChartUpdate(firstBucketMs: number, intervalSec: number, periodCfg: Omit<PeriodConfig, 'key'>): void {

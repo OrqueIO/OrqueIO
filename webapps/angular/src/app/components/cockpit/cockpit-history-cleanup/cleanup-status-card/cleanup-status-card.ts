@@ -36,9 +36,9 @@ export type CleanupState =
   | { kind: 'loadError' }
   | { kind: 'disabled' }
   | { kind: 'failed'; jobs: CleanupJob[] }
-  | { kind: 'running' }
+  | { kind: 'running'; dueDate: string | null }
   | { kind: 'scheduled'; targetMs: number; windowStart: string; windowEnd: string }
-  | { kind: 'noSchedule' };
+  | { kind: 'noSchedule'; nextJobDueDate: string | null };
 
 
 export function computeCleanupState(
@@ -59,11 +59,14 @@ export function computeCleanupState(
   const isJobRunning = (j: CleanupJob): boolean => {
     if (j.dueDate === null) return true;
     if (new Date(j.dueDate).getTime() <= now.getTime()) return true;
-    if (!hasWindow) return true;
+    if (!hasWindow) return false;
     return isTimeInWindow(config.batchWindowStartTime!, config.batchWindowEndTime!, now, locale, timeZone);
   };
 
-  if (activeJobs.some(isJobRunning)) return { kind: 'running' };
+  if (activeJobs.some(isJobRunning)) {
+    const runningJob = activeJobs.find(isJobRunning);
+    return { kind: 'running', dueDate: runningJob?.dueDate ?? null };
+  }
 
   if (hasWindow) {
     const futureJob = activeJobs.find(
@@ -80,7 +83,10 @@ export function computeCleanupState(
     };
   }
 
-  return { kind: 'noSchedule' };
+  const nextJob = activeJobs
+    .filter(j => j.dueDate !== null && new Date(j.dueDate).getTime() > now.getTime())
+    .sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime())[0];
+  return { kind: 'noSchedule', nextJobDueDate: nextJob?.dueDate ?? null };
 }
 
 function parseWindowTime(isoOrTime: string): Date | null {
@@ -256,13 +262,15 @@ export class CleanupStatusCardComponent implements OnInit {
       case 'failed':
         return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.failed');
       case 'running':
-        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.running');
+        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.windowOpen');
       case 'scheduled':
         return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.scheduled', {
           when: this.formatRelativeTime(this.state.targetMs)
         });
       case 'noSchedule':
-        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.noSchedule');
+        return this.state.nextJobDueDate
+          ? this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.noScheduleWithJob')
+          : this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.noSchedule');
     }
   }
 
@@ -276,7 +284,7 @@ export class CleanupStatusCardComponent implements OnInit {
       case 'failed':
         return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.failed.subtitle');
       case 'running':
-        return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.running.subtitle');
+        return '';
       case 'scheduled':
         return this.translateSvc.instant('cockpit.historyCleanup.cleanup.state.scheduled.subtitle', {
           start: this.state.windowStart,
@@ -297,7 +305,7 @@ export class CleanupStatusCardComponent implements OnInit {
       case 'failed':
         return 'cockpit.historyCleanup.cleanup.state.badge.failed';
       case 'running':
-        return 'cockpit.historyCleanup.cleanup.state.badge.running';
+        return 'cockpit.historyCleanup.cleanup.state.badge.active';
       case 'scheduled':
         return 'cockpit.historyCleanup.cleanup.state.badge.scheduled';
       case 'noSchedule':
@@ -316,6 +324,43 @@ export class CleanupStatusCardComponent implements OnInit {
   get cleanupEnabledLine(): string {
     if (this.state.kind === 'loading' || this.state.kind === 'loadError' || this.state.kind === 'disabled' || !this.rawConfig) return '';
     return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyEnabled');
+  }
+
+  get runningNextPassLine(): string {
+    if (this.state.kind !== 'running') return '';
+    const { dueDate } = this.state;
+    if (!dueDate || new Date(dueDate).getTime() <= Date.now()) {
+      return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPassNow');
+    }
+    const dtf = new Intl.DateTimeFormat(this.translateSvc.locale, {
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    });
+    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPass', {
+      time: dtf.format(new Date(dueDate))
+    });
+  }
+
+  get noScheduleNextPassLine(): string {
+    if (this.state.kind !== 'noSchedule') return '';
+    const { nextJobDueDate } = this.state;
+    if (!nextJobDueDate) return '';
+    if (new Date(nextJobDueDate).getTime() <= Date.now()) {
+      return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPassNow');
+    }
+    const dtf = new Intl.DateTimeFormat(this.translateSvc.locale, {
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    });
+    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPass', {
+      time: dtf.format(new Date(nextJobDueDate))
+    });
+  }
+
+  get iconBoxClass(): string {
+    return this.state.kind === 'running' ? 'scheduled' : this.state.kind;
+  }
+
+  get stateBadgeClass(): string {
+    return this.state.kind === 'running' ? 'scheduled' : this.state.kind;
   }
 
   formatRelativeTime(targetMs: number): string {
