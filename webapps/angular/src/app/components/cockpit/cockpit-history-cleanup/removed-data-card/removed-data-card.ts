@@ -157,13 +157,44 @@ export function computeEvolution(curr: number, prev: number, periodLabel: string
   return translate('cockpit.historyCleanup.removedData.evolution.same', { period: periodLabel });
 }
 
+export function formatHour(d: Date, locale: string): string {
+  return new Intl.DateTimeFormat(locale || 'en-US', { hour: 'numeric' }).format(d);
+}
+
+export function buildTooltipTitle(
+  index: number,
+  firstBucketMs: number,
+  intervalSec: number,
+  format: 'time' | 'date',
+  locale: string,
+  nowLabel: string,
+  now = Date.now()
+): string {
+  const intervalMs = intervalSec * 1000;
+  const bucketStartMs = firstBucketMs + index * intervalMs;
+  const d = new Date(bucketStartMs);
+  const fmtLocale = locale || 'en-US';
+
+  if (format === 'date') {
+    return d.toLocaleDateString(fmtLocale, { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+
+  const startLabel = formatHour(d, fmtLocale);
+  const currentBucketStart = Math.floor(now / intervalMs) * intervalMs;
+  if (bucketStartMs === currentBucketStart) {
+    return `${startLabel} – ${nowLabel}`;
+  }
+  const endD = new Date(bucketStartMs + intervalMs);
+  return `${startLabel} – ${formatHour(endD, fmtLocale)}`;
+}
+
 function buildChartLabels(firstBucketMs: number, intervalSec: number, points: number, format: 'time' | 'date', locale: string): string[] {
   const labels: string[] = [];
   for (let i = 0; i < points; i++) {
     const ts = firstBucketMs + i * intervalSec * 1000;
     const d = new Date(ts);
     if (format === 'time') {
-      labels.push(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+      labels.push(formatHour(d, locale));
     } else {
       labels.push(d.toLocaleDateString(locale || 'en-US', { month: 'short', day: 'numeric' }));
     }
@@ -425,6 +456,20 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
             mode: 'index',
             intersect: false,
             filter: (item: { parsed: { y: number } }) => item.parsed.y !== 0,
+            callbacks: {
+              title: (items: { dataIndex: number }[]) => {
+                if (!items.length || !this.rawCfg) return '';
+                const { firstBucketMs, intervalSec, periodCfg } = this.rawCfg;
+                return buildTooltipTitle(
+                  items[0].dataIndex,
+                  firstBucketMs,
+                  intervalSec,
+                  periodCfg.labelFormat,
+                  this.translate.locale,
+                  this.translate.instant('cockpit.historyCleanup.removedData.chart.tooltip.now')
+                );
+              }
+            }
           },
         },
         scales: {

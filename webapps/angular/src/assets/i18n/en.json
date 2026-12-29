@@ -360,6 +360,7 @@
   "cockpit.historyCleanup.removedData.chart.aria.period.7d": "last 7 days",
   "cockpit.historyCleanup.removedData.chart.aria.period.30d": "last 30 days",
   "cockpit.historyCleanup.removedData.chart.noData": "No data removed in this period",
+  "cockpit.historyCleanup.removedData.chart.tooltip.now": "now",
   "cockpit.historyCleanup.removedData.retry": "Retry",
   "cockpit.historyCleanup.removedData.metricsDisabled.title": "Engine metrics are turned off",
   "cockpit.historyCleanup.removedData.metricsDisabled.description": "Cleanup still runs, but removed instances aren't counted.",

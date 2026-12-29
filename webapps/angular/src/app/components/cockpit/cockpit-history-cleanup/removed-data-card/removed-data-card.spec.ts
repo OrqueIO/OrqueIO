@@ -31,6 +31,8 @@ import {
   aggregateToPoints,
   computeEvolution,
   computeVisibleIndices,
+  buildTooltipTitle,
+  formatHour,
 } from './removed-data-card';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -259,6 +261,142 @@ describe('computeEvolution', () => {
   it('returns newPeriod key when prev=0 and curr>0', () => {
     const r = computeEvolution(5, 0, p, translate);
     expect(r).toContain('evolution.newPeriod');
+  });
+});
+
+// ── formatHour ────────────────────────────────────────────────────────────────
+
+describe('formatHour', () => {
+  // Use a fixed UTC timestamp: 17:00 UTC on a Friday
+  const dUtc17 = new Date('2024-06-14T17:00:00Z');
+
+  it('en-US: returns AM/PM hour (no colon)', () => {
+    const r = formatHour(dUtc17, 'en-US');
+    expect(r).not.toContain(':');
+    expect(r.length).toBeGreaterThan(0);
+  });
+
+  it('fr: no colon, non-empty', () => {
+    const r = formatHour(dUtc17, 'fr');
+    expect(r).not.toContain(':');
+    expect(r.length).toBeGreaterThan(0);
+  });
+
+  it('de: no colon, non-empty', () => {
+    const r = formatHour(dUtc17, 'de');
+    expect(r).not.toContain(':');
+    expect(r.length).toBeGreaterThan(0);
+  });
+
+  it('zh-CN: contains a digit, no colon', () => {
+    const r = formatHour(dUtc17, 'zh-CN');
+    expect(r).toMatch(/\d/);
+    expect(r).not.toContain(':');
+  });
+
+  it('two consecutive hours produce different labels', () => {
+    const d1 = new Date('2024-06-14T16:00:00Z');
+    const d2 = new Date('2024-06-14T17:00:00Z');
+    expect(formatHour(d1, 'en-US')).not.toBe(formatHour(d2, 'en-US'));
+    expect(formatHour(d1, 'fr')).not.toBe(formatHour(d2, 'fr'));
+  });
+
+  it('EN and FR labels differ for the same hour', () => {
+    expect(formatHour(dUtc17, 'en-US')).not.toBe(formatHour(dUtc17, 'fr'));
+  });
+});
+
+// ── buildTooltipTitle ─────────────────────────────────────────────────────────
+
+describe('buildTooltipTitle', () => {
+  // 24 hourly buckets: first bucket at 2024-06-14T12:00:00Z
+  const firstBucketMs = new Date('2024-06-14T12:00:00Z').getTime();
+  const intervalSec   = 3600;
+  const intervalMs    = intervalSec * 1000;
+  const points        = 24;
+  // last bucket starts at firstBucketMs + 23 * intervalMs
+  const lastBucketMs  = firstBucketMs + (points - 1) * intervalMs;
+  // "now" placed inside the last bucket (1 second after its start)
+  const nowInsideLast = lastBucketMs + 1000;
+
+  it('24h: past hour shows "X – Y" range (no nowLabel, no colon)', () => {
+    const result = buildTooltipTitle(0, firstBucketMs, intervalSec, 'time', 'en-US', 'now', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result).not.toContain('now');
+    expect(result).not.toContain(':');
+  });
+
+  it('24h: start and end parts are distinct (consecutive hours differ)', () => {
+    const result = buildTooltipTitle(0, firstBucketMs, intervalSec, 'time', 'en-US', 'now', nowInsideLast);
+    const [start, end] = result.split(' – ');
+    expect(start.length).toBeGreaterThan(0);
+    expect(end.length).toBeGreaterThan(0);
+    expect(start).not.toBe(end);
+  });
+
+  it('24h: current bucket ends with EN nowLabel "now"', () => {
+    const result = buildTooltipTitle(points - 1, firstBucketMs, intervalSec, 'time', 'en-US', 'now', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result.endsWith('now')).toBe(true);
+  });
+
+  it('24h: current bucket ends with FR nowLabel "maintenant"', () => {
+    const result = buildTooltipTitle(points - 1, firstBucketMs, intervalSec, 'time', 'fr-FR', 'maintenant', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result.endsWith('maintenant')).toBe(true);
+  });
+
+  it('24h: start label of current bucket matches formatHour for that bucket', () => {
+    const result = buildTooltipTitle(points - 1, firstBucketMs, intervalSec, 'time', 'en-US', 'now', nowInsideLast);
+    const startLabel = result.split(' – ')[0];
+    expect(startLabel).toBe(formatHour(new Date(lastBucketMs), 'en-US'));
+  });
+
+  it('24h: FR past hour uses FR locale format (no colon)', () => {
+    const result = buildTooltipTitle(0, firstBucketMs, intervalSec, 'time', 'fr-FR', 'maintenant', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result).not.toContain(':');
+    expect(result).not.toContain('maintenant');
+  });
+
+  it('24h: DE past hour uses DE locale format (no colon)', () => {
+    const result = buildTooltipTitle(0, firstBucketMs, intervalSec, 'time', 'de-DE', 'jetzt', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result).not.toContain(':');
+  });
+
+  it('24h: zh-CN past hour uses zh-CN locale format (no colon)', () => {
+    const result = buildTooltipTitle(0, firstBucketMs, intervalSec, 'time', 'zh-CN', '现在', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result).not.toContain(':');
+  });
+
+  it('24h: non-current bucket also shows "X – Y" range', () => {
+    const result = buildTooltipTitle(10, firstBucketMs, intervalSec, 'time', 'en-US', 'now', nowInsideLast);
+    expect(result).toContain(' – ');
+    expect(result).not.toContain('now');
+  });
+
+  it('7d: returns locale-formatted date string with day number', () => {
+    const dayIntervalSec = 86400;
+    const result = buildTooltipTitle(0, firstBucketMs, dayIntervalSec, 'date', 'en-US', 'now', nowInsideLast);
+    expect(result).toMatch(/\d+/);
+    expect(result).not.toContain('now');
+  });
+
+  it('7d: FR locale returns different string than EN', () => {
+    const dayIntervalSec = 86400;
+    const en = buildTooltipTitle(0, firstBucketMs, dayIntervalSec, 'date', 'en-US', 'now', nowInsideLast);
+    const fr = buildTooltipTitle(0, firstBucketMs, dayIntervalSec, 'date', 'fr-FR', 'maintenant', nowInsideLast);
+    expect(fr).not.toBe(en);
+    expect(fr).toMatch(/\d+/);
+  });
+
+  it('30d: same date format as 7d (not a time range)', () => {
+    const dayIntervalSec = 86400;
+    const result = buildTooltipTitle(5, firstBucketMs, dayIntervalSec, 'date', 'en-US', 'now', nowInsideLast);
+    expect(result).toMatch(/\d+/);
+    expect(result).not.toContain(' – ');
   });
 });
 
@@ -637,6 +775,51 @@ describe('RemovedDataCardComponent', () => {
     // Chart.update() was called if a chart exists
     if (charts.length > 0) {
       expect(charts[charts.length - 1].update).toHaveBeenCalled();
+    }
+  });
+
+  it('24h axis labels use locale-aware hour format (no colon)', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    if (charts.length === 0) { return; }
+    const labels: string[] = charts[charts.length - 1].data.labels ?? [];
+    expect(labels.length).toBe(24);
+    for (const label of labels) {
+      expect(typeof label).toBe('string');
+      expect((label as string)).not.toMatch(/\d{2}:\d{2}/); // no old HH:mm format
+    }
+  });
+
+  it('24h axis labels update on language change without re-fetch', async () => {
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(of([])),
+      getMetricSum: vi.fn().mockReturnValue(of(makeSum(0))),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    if (charts.length === 0) { return; }
+    const chart = charts[charts.length - 1];
+    const labelsEn: string[] = [...(chart.data.labels ?? [])];
+
+    langSubject.next('fr');
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const labelsFr: string[] = chart.data.labels ?? [];
+    // Labels should have changed (en-US vs fr use different hour formats)
+    expect(labelsEn).not.toEqual(labelsFr);
+    // Still 24 labels, no colon
+    expect(labelsFr.length).toBe(24);
+    for (const label of labelsFr) {
+      expect((label as string)).not.toMatch(/\d{2}:\d{2}/);
     }
   });
 

@@ -360,6 +360,7 @@
   "cockpit.historyCleanup.removedData.chart.aria.period.7d": "過去 7 天",
   "cockpit.historyCleanup.removedData.chart.aria.period.30d": "過去 30 天",
   "cockpit.historyCleanup.removedData.chart.noData": "本週期內未刪除任何資料",
+  "cockpit.historyCleanup.removedData.chart.tooltip.now": "現在",
   "cockpit.historyCleanup.removedData.retry": "重試",
   "cockpit.historyCleanup.removedData.metricsDisabled.title": "引擎指標已關閉",
   "cockpit.historyCleanup.removedData.metricsDisabled.description": "清理仍在執行，但不會統計已刪除的執行個體。",

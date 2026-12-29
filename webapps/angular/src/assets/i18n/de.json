@@ -343,6 +343,7 @@
   "cockpit.historyCleanup.removedData.chart.aria.period.7d": "letzten 7 Tagen",
   "cockpit.historyCleanup.removedData.chart.aria.period.30d": "letzten 30 Tagen",
   "cockpit.historyCleanup.removedData.chart.noData": "In diesem Zeitraum wurden keine Daten entfernt",
+  "cockpit.historyCleanup.removedData.chart.tooltip.now": "jetzt",
   "cockpit.historyCleanup.removedData.retry": "Erneut versuchen",
   "cockpit.historyCleanup.removedData.metricsDisabled.title": "Engine-Metriken sind deaktiviert",
   "cockpit.historyCleanup.removedData.metricsDisabled.description": "Die Bereinigung läuft weiter, gelöschte Instanzen werden jedoch nicht gezählt.",
