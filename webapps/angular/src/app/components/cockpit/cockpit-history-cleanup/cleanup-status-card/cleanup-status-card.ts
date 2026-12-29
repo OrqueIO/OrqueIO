@@ -411,6 +411,11 @@ export class CleanupStatusCardComponent implements OnInit {
   }
 
 
+  onLoadRetry(): void {
+    this.refresh$.next();
+  }
+
+
   onRetry(): void {
     if (this.state.kind !== 'failed') return;
     const jobs = this.state.jobs;

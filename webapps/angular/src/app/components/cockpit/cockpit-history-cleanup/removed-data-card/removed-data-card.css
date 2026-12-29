@@ -193,16 +193,62 @@
   50%       { opacity: 0.5; }
 }
 
-/* Error */
-.rdc-error {
+/* Empty states (metrics-disabled / load-error) */
+.rdc-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 24px;
+  border: 1.5px dashed #d1d5db;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.rdc-empty-state--error {
+  border-color: #fca5a5;
+}
+
+.rdc-empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  color: #374151;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rdc-empty-icon--neutral {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.rdc-empty-icon--error {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.rdc-empty-title {
   font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+  margin: 0;
+}
+
+.rdc-empty-desc {
+  font-size: 13px;
+  color: #6b7280;
+  margin: 0;
+  max-width: 340px;
 }
 
 .rdc-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
   padding: 6px 14px;
   border: 1px solid #d1d5db;
   border-radius: 6px;

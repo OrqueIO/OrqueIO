@@ -6,6 +6,7 @@
       <p class="rdc-subtitle">{{ 'cockpit.historyCleanup.removedData.subtitle' | translate }}</p>
     </div>
     <div
+      *ngIf="!metricsDisabled"
       class="rdc-period-seg"
       role="group"
       [attr.aria-label]="'cockpit.historyCleanup.removedData.period.aria' | translate"
@@ -34,18 +35,44 @@
     <div class="rdc-chart-area rdc-skeleton rdc-chart-area--skeleton"></div>
   </ng-container>
 
-  <!-- Error -->
-  <ng-container *ngIf="!loading && error">
-    <div class="rdc-error" role="alert">
-      <span>{{ 'cockpit.historyCleanup.removedData.error' | translate }}</span>
+  <!-- Metrics disabled -->
+  <ng-container *ngIf="!loading && metricsDisabled">
+    <div class="rdc-empty-state rdc-empty-state--disabled" role="status">
+      <div class="rdc-empty-icon rdc-empty-icon--neutral" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="6" y1="20" x2="6" y2="10"/><line x1="11" y1="20" x2="11" y2="6"/><line x1="16" y1="20" x2="16" y2="14"/>
+          <line x1="2" y1="20" x2="20" y2="20"/>
+          <line x1="2" y1="2" x2="22" y2="22"/>
+        </svg>
+      </div>
+      <p class="rdc-empty-title">{{ 'cockpit.historyCleanup.removedData.metricsDisabled.title' | translate }}</p>
+      <p class="rdc-empty-desc">{{ 'cockpit.historyCleanup.removedData.metricsDisabled.description' | translate }}</p>
+    </div>
+  </ng-container>
+
+  <!-- Load error -->
+  <ng-container *ngIf="!loading && loadError">
+    <div class="rdc-empty-state rdc-empty-state--error" role="alert">
+      <div class="rdc-empty-icon rdc-empty-icon--error" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </div>
+      <p class="rdc-empty-title">{{ 'cockpit.historyCleanup.removedData.loadError.title' | translate }}</p>
+      <p class="rdc-empty-desc">{{ 'cockpit.historyCleanup.removedData.loadError.description' | translate }}</p>
       <button type="button" class="rdc-retry-btn" (click)="retry()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+          <polyline points="23 4 23 10 17 10"/>
+          <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/>
+        </svg>
         {{ 'cockpit.historyCleanup.removedData.retry' | translate }}
       </button>
     </div>
   </ng-container>
 
   <!-- Content -->
-  <ng-container *ngIf="!loading && !error">
+  <ng-container *ngIf="!loading && !metricsDisabled && !loadError">
     <!-- Metric cards -->
     <div class="rdc-metric-grid">
       <div *ngFor="let m of metrics" class="rdc-metric-card">

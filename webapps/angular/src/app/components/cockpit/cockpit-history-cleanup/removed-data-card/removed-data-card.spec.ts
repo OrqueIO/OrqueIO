@@ -308,7 +308,8 @@ describe('RemovedDataCardComponent', () => {
     });
     fixture.detectChanges();
     expect(comp.loading).toBe(true);
-    expect(comp.error).toBe(false);
+    expect(comp.loadError).toBe(false);
+    expect(comp.metricsDisabled).toBe(false);
     expect(el.querySelectorAll('.rdc-skeleton').length).toBeGreaterThan(0);
   });
 
@@ -322,12 +323,13 @@ describe('RemovedDataCardComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(comp.loading).toBe(false);
-    expect(comp.error).toBe(false);
+    expect(comp.loadError).toBe(false);
+    expect(comp.metricsDisabled).toBe(false);
     expect(comp.metrics).toHaveLength(4);
     expect(el.querySelectorAll('.rdc-metric-card').length).toBe(4);
   });
 
-  it('shows error state when service call fails', async () => {
+  it('shows loadError state when service call fails (non-500 or non-NullPointerException)', async () => {
     await create({
       getMetricIntervals: vi.fn().mockReturnValue(throwError(() => new Error('network error'))),
       getMetricSum: vi.fn().mockReturnValue(throwError(() => new Error('network error'))),
@@ -336,8 +338,28 @@ describe('RemovedDataCardComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(comp.loading).toBe(false);
-    expect(comp.error).toBe(true);
-    expect(el.querySelector('.rdc-error')).not.toBeNull();
+    expect(comp.loadError).toBe(true);
+    expect(comp.metricsDisabled).toBe(false);
+    expect(el.querySelector('.rdc-empty-state--error')).not.toBeNull();
+    expect(el.querySelector('.rdc-retry-btn')).not.toBeNull();
+    expect(el.querySelector('.rdc-period-seg')).not.toBeNull();
+  });
+
+  it('shows metricsDisabled state when API returns HTTP 500 NullPointerException', async () => {
+    const httpErr = { status: 500, error: { type: 'NullPointerException', message: null } };
+    await create({
+      getMetricIntervals: vi.fn().mockReturnValue(throwError(() => httpErr)),
+      getMetricSum: vi.fn().mockReturnValue(throwError(() => httpErr)),
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(comp.loading).toBe(false);
+    expect(comp.metricsDisabled).toBe(true);
+    expect(comp.loadError).toBe(false);
+    expect(el.querySelector('.rdc-empty-state--disabled')).not.toBeNull();
+    expect(el.querySelector('.rdc-retry-btn')).toBeNull();
+    expect(el.querySelector('.rdc-period-seg')).toBeNull();
   });
 
   it('retry button triggers reload', async () => {
@@ -352,7 +374,7 @@ describe('RemovedDataCardComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
-    comp.error = true;
+    comp.loadError = true;
     comp.loading = false;
     fixture.detectChanges();
 

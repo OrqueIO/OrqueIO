@@ -126,15 +126,16 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
     }
   }
 
-  get emptyMessageKey(): string {
-    switch (this.currentTab) {
-      case 'process':  return this.compact
-        ? 'cockpit.historyCleanup.cleanableData.empty.process'
-        : 'cockpit.historyCleanup.cleanableData.empty.processAll';
-      case 'decision': return 'cockpit.historyCleanup.cleanableData.empty.decision';
-      case 'case':     return 'cockpit.historyCleanup.cleanableData.empty.case';
-      case 'batch':    return 'cockpit.historyCleanup.cleanableData.empty.batch';
+  get emptyTitleKey(): string {
+    if (this.currentTab === 'batch') {
+      return 'cockpit.historyCleanup.cleanableData.empty.batch';
     }
+    const suffix = this.compact ? '.filtered' : '.all';
+    return `cockpit.historyCleanup.cleanableData.empty.${this.currentTab}${suffix}`;
+  }
+
+  get emptyHasFilterHint(): boolean {
+    return this.currentTab !== 'batch' && this.compact;
   }
 
   ngOnChanges(changes: SimpleChanges): void {

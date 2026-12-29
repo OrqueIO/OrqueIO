@@ -521,7 +521,7 @@ table.cd td.cd-num { text-align: left; }
   height: auto !important;
 }
 
-/* Loading / error states */
+/* Loading state */
 .cd-state {
   display: flex;
   flex-direction: column;
@@ -533,11 +533,62 @@ table.cd td.cd-num { text-align: left; }
   color: #4b5563;
 }
 
-.cd-state--error {
-  color: #b91c1c;
+/* Shared state frame (error / empty) */
+.cd-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 24px;
+  margin: 20px 24px 24px;
+  border: 1.5px dashed #d1d5db;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.cd-frame--error {
+  border-color: #fca5a5;
+}
+
+.cd-frame-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cd-frame-icon--error {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.cd-frame-icon--neutral {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+
+.cd-frame-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+  margin: 0;
+}
+
+.cd-frame-desc {
+  font-size: 13px;
+  color: #6b7280;
+  margin: 0;
+  max-width: 340px;
 }
 
 .cd-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 36px;
   border: 1px solid #e5e7eb;
   background: #ffffff;
@@ -547,6 +598,22 @@ table.cd td.cd-num { text-align: left; }
   font: inherit;
   font-size: 14px;
   cursor: pointer;
+}
+
+.cd-retry-btn:hover {
+  background: #f9fafb;
+  color: #374151;
+}
+
+.cd-retry-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.cd-retry-btn:active {
+  background: #f3f4f6;
+  color: #374151;
 }
 
 .cd-spinner {

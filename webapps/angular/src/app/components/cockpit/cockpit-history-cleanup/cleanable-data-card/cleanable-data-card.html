@@ -17,9 +17,11 @@
                 class="cd-seg-tab"
                 (click)="setTab(key)">
           {{ ('cockpit.historyCleanup.cleanableData.tab.' + key) | translate }}
-          <span class="cd-seg-badge" [class.cd-seg-badge--active]="currentTab === key">
-            {{ tabCounts[key] ?? 0 }}
-          </span>
+          @if (!(loading || error)) {
+            <span class="cd-seg-badge" [class.cd-seg-badge--active]="currentTab === key">
+              {{ tabCounts[key] ?? 0 }}
+            </span>
+          }
         </button>
       }
     </div>
@@ -43,15 +45,27 @@
 
   <!-- Error state -->
   @if (!loading && error) {
-    <div class="cd-state cd-state--error" aria-live="polite">
-      <span>{{ 'cockpit.historyCleanup.cleanableData.error' | translate }}</span>
+    <div class="cd-frame cd-frame--error" role="alert">
+      <div class="cd-frame-icon cd-frame-icon--error" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </div>
+      <p class="cd-frame-title">{{ 'cockpit.historyCleanup.cleanableData.loadError.title' | translate }}</p>
+      <p class="cd-frame-desc">{{ 'cockpit.historyCleanup.removedData.loadError.description' | translate }}</p>
       <button type="button" class="cd-retry-btn" (click)="retry()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <polyline points="23 4 23 10 17 10"/>
+          <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/>
+        </svg>
         {{ 'cockpit.historyCleanup.cleanableData.retry' | translate }}
       </button>
     </div>
   }
 
-  <!-- Content: toolbar + table -->
+  <!-- Content: empty frame or toolbar + table -->
   @if (!loading && !error) {
     @if (currentTab === 'case') {
       <div class="cd-case-note" role="note">
@@ -61,167 +75,171 @@
         <span>{{ 'cockpit.historyCleanup.cleanableData.caseNote' | translate }}</span>
       </div>
     }
-    <div class="cd-content">
-    <div class="cd-toolbar">
-      <span class="cd-results-info">{{ 'cockpit.historyCleanup.cleanableData.showing' | translate }} {{ footerStart }} - {{ footerEnd }} {{ 'cockpit.historyCleanup.cleanableData.of' | translate }} {{ totalCount }}</span>
-      @if (totalPages > 1) {
-        <div class="compact-pagination">
-          <button type="button" class="pagination-nav" [disabled]="page === 1" (click)="onPrevPage()">&#8249;</button>
-          <span class="pagination-current">{{ page }} / {{ totalPages }}</span>
-          <button type="button" class="pagination-nav" [disabled]="page === totalPages" (click)="onNextPage()">&#8250;</button>
+
+    @if (items.length === 0) {
+      <div class="cd-frame" role="status">
+        <div class="cd-frame-icon cd-frame-icon--neutral" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/>
+            <path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/>
+          </svg>
         </div>
-      }
-      <div class="page-size-selector">
-        <select (change)="onPageSizeChange($event)">
-          @for (s of pageSizes; track s) {
-            <option [value]="s" [selected]="s === pageSize">{{ s }}</option>
-          }
-        </select>
+        <p class="cd-frame-title">{{ emptyTitleKey | translate }}</p>
+        @if (emptyHasFilterHint) {
+          <p class="cd-frame-desc">{{ 'cockpit.historyCleanup.cleanableData.empty.filterHint' | translate }}</p>
+        }
       </div>
-    </div>
+    }
 
-    <div class="cd-table-container" #tableContainer>
-      <table class="cd" [class.cd--has-tenant]="hasTenant" [style.min-width.px]="currentTab === 'batch' ? 540 : 820">
+    @if (items.length > 0) {
+      <div class="cd-content">
+        <div class="cd-toolbar">
+          <span class="cd-results-info">{{ 'cockpit.historyCleanup.cleanableData.showing' | translate }} {{ footerStart }} - {{ footerEnd }} {{ 'cockpit.historyCleanup.cleanableData.of' | translate }} {{ totalCount }}</span>
+          @if (totalPages > 1) {
+            <div class="compact-pagination">
+              <button type="button" class="pagination-nav" [disabled]="page === 1" (click)="onPrevPage()">&#8249;</button>
+              <span class="pagination-current">{{ page }} / {{ totalPages }}</span>
+              <button type="button" class="pagination-nav" [disabled]="page === totalPages" (click)="onNextPage()">&#8250;</button>
+            </div>
+          }
+          <div class="page-size-selector">
+            <select (change)="onPageSizeChange($event)">
+              @for (s of pageSizes; track s) {
+                <option [value]="s" [selected]="s === pageSize">{{ s }}</option>
+              }
+            </select>
+          </div>
+        </div>
 
-        <!-- Non-batch header -->
-        @if (currentTab !== 'batch') {
-          <thead>
-            <tr>
-              <th scope="col" class="cd-col-def">{{ defColumnLabel | translate }}</th>
-              <th scope="col" class="cd-col-tenant" [style.display]="hasTenant ? '' : 'none'">{{ 'cockpit.historyCleanup.cleanableData.col.tenantId' | translate }}</th>
-              <th scope="col" class="cd-col-num" [attr.aria-sort]="sortOrder === 'desc' ? 'descending' : 'ascending'">
-                <button type="button" class="cd-sort-btn" (click)="toggleSort()">
-                  {{ 'cockpit.historyCleanup.cleanableData.col.finished' | translate }}
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                    @if (sortOrder === 'desc') {
-                      <path d="M6 9l6 6 6-6"/>
-                    } @else {
-                      <path d="M6 15l6-6 6 6"/>
-                    }
-                  </svg>
-                </button>
-              </th>
-              <th scope="col" class="cd-col-num">{{ 'cockpit.historyCleanup.cleanableData.col.cleanable' | translate }}</th>
-              <th scope="col" class="cd-col-ttl">{{ 'cockpit.historyCleanup.cleanableData.col.ttl' | translate }}</th>
-              <th scope="col" class="cd-col-actions">{{ 'cockpit.historyCleanup.cleanableData.col.actions' | translate }}</th>
-            </tr>
-          </thead>
-        }
+        <div class="cd-table-container" #tableContainer>
+          <table class="cd" [class.cd--has-tenant]="hasTenant" [style.min-width.px]="currentTab === 'batch' ? 540 : 820">
 
-        <!-- Batch header -->
-        @if (currentTab === 'batch') {
-          <thead>
-            <tr>
-              <th scope="col" class="cd-col-batch-type">{{ 'cockpit.historyCleanup.cleanableData.col.batchType' | translate }}</th>
-              <th scope="col" class="cd-col-num" [attr.aria-sort]="sortOrder === 'desc' ? 'descending' : 'ascending'">
-                <button type="button" class="cd-sort-btn" (click)="toggleSort()">
-                  {{ 'cockpit.historyCleanup.cleanableData.col.finished' | translate }}
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                    @if (sortOrder === 'desc') {
-                      <path d="M6 9l6 6 6-6"/>
-                    } @else {
-                      <path d="M6 15l6-6 6 6"/>
-                    }
-                  </svg>
-                </button>
-              </th>
-              <th scope="col" class="cd-col-num">{{ 'cockpit.historyCleanup.cleanableData.col.cleanable' | translate }}</th>
-              <th scope="col" class="cd-col-ttl">{{ 'cockpit.historyCleanup.cleanableData.col.ttl' | translate }}</th>
-            </tr>
-          </thead>
-        }
-
-        <!-- Data rows -->
-        @if (items.length > 0) {
-          <tbody>
-            @for (item of items; track item.id + item.version) {
-
-              @if (currentTab !== 'batch') {
+            <!-- Non-batch header -->
+            @if (currentTab !== 'batch') {
+              <thead>
                 <tr>
-                  <th scope="row" class="cd-name-cell">
-                    <div class="cd-def-content">
-                      <div class="cd-def-name-row">
-                        @if (item.routerLink) {
-                          <a class="cd-def-name" [routerLink]="item.routerLink">{{ item.name }}</a>
+                  <th scope="col" class="cd-col-def">{{ defColumnLabel | translate }}</th>
+                  <th scope="col" class="cd-col-tenant" [style.display]="hasTenant ? '' : 'none'">{{ 'cockpit.historyCleanup.cleanableData.col.tenantId' | translate }}</th>
+                  <th scope="col" class="cd-col-num" [attr.aria-sort]="sortOrder === 'desc' ? 'descending' : 'ascending'">
+                    <button type="button" class="cd-sort-btn" (click)="toggleSort()">
+                      {{ 'cockpit.historyCleanup.cleanableData.col.finished' | translate }}
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                        @if (sortOrder === 'desc') {
+                          <path d="M6 9l6 6 6-6"/>
                         } @else {
-                          <span class="cd-def-name">{{ item.name }}</span>
+                          <path d="M6 15l6-6 6 6"/>
                         }
-                        @if (item.version !== undefined) {
-                          <span class="cd-version-badge">v{{ item.version }}</span>
-                        }
-                      </div>
-                    </div>
-                  </th>
-                  <td class="cd-tenant" [style.display]="hasTenant ? '' : 'none'">{{ item.tenantId ?? '—' }}</td>
-                  <td class="cd-num">{{ item.finished }}</td>
-                  <td class="cd-num">
-                    <span [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">{{ item.cleanable }}</span>
-                  </td>
-                  <td>
-                    @if (item.ttl !== null) {
-                      <span class="cd-ttl-pill">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                        {{ item.ttlLabel }}
-                      </span>
-                    } @else {
-                      <span class="cd-badge-never">
-                        <span class="cd-badge-dot" aria-hidden="true"></span>
-                        {{ item.ttlLabel }} · {{ 'cockpit.historyCleanup.cleanableData.neverCleaned' | translate }}
-                      </span>
-                    }
-                  </td>
-                  <td class="cd-actions-cell">
-                    <button type="button" class="cd-action-btn" [attr.aria-label]="item.ttlAriaLabel" (click)="onTtlClick(item, $event)">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                      {{ 'cockpit.historyCleanup.cleanableData.action.edit' | translate }}
+                      </svg>
                     </button>
-                  </td>
+                  </th>
+                  <th scope="col" class="cd-col-num">{{ 'cockpit.historyCleanup.cleanableData.col.cleanable' | translate }}</th>
+                  <th scope="col" class="cd-col-ttl">{{ 'cockpit.historyCleanup.cleanableData.col.ttl' | translate }}</th>
+                  <th scope="col" class="cd-col-actions">{{ 'cockpit.historyCleanup.cleanableData.col.actions' | translate }}</th>
                 </tr>
-              }
-
-              @if (currentTab === 'batch') {
-                <tr>
-                  <th scope="row" class="cd-name-cell">{{ item.name }}</th>
-                  <td class="cd-num">{{ item.finished }}</td>
-                  <td class="cd-num" [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">
-                    {{ item.cleanable }}
-                  </td>
-                  <td>
-                    @if (item.ttl !== null) {
-                      <span class="cd-ttl-pill" [title]="'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                        {{ item.ttlLabel }}
-                        <span class="cd-sr-only">{{ 'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate }}</span>
-                      </span>
-                    } @else {
-                      <span class="cd-badge-never" [title]="'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate">
-                        <span class="cd-badge-dot" aria-hidden="true"></span>
-                        {{ item.ttlLabel }} · {{ 'cockpit.historyCleanup.cleanableData.neverCleaned' | translate }}
-                        <span class="cd-sr-only">{{ 'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate }}</span>
-                      </span>
-                    }
-                  </td>
-                </tr>
-              }
-
+              </thead>
             }
-          </tbody>
-        }
 
-        <!-- Empty state -->
-        @if (items.length === 0) {
-          <tbody>
-            <tr>
-              <td [attr.colspan]="currentTab === 'batch' ? 4 : hasTenant ? 6 : 5" class="cd-empty-cell">
-                {{ emptyMessageKey | translate }}
-              </td>
-            </tr>
-          </tbody>
-        }
+            <!-- Batch header -->
+            @if (currentTab === 'batch') {
+              <thead>
+                <tr>
+                  <th scope="col" class="cd-col-batch-type">{{ 'cockpit.historyCleanup.cleanableData.col.batchType' | translate }}</th>
+                  <th scope="col" class="cd-col-num" [attr.aria-sort]="sortOrder === 'desc' ? 'descending' : 'ascending'">
+                    <button type="button" class="cd-sort-btn" (click)="toggleSort()">
+                      {{ 'cockpit.historyCleanup.cleanableData.col.finished' | translate }}
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                        @if (sortOrder === 'desc') {
+                          <path d="M6 9l6 6 6-6"/>
+                        } @else {
+                          <path d="M6 15l6-6 6 6"/>
+                        }
+                      </svg>
+                    </button>
+                  </th>
+                  <th scope="col" class="cd-col-num">{{ 'cockpit.historyCleanup.cleanableData.col.cleanable' | translate }}</th>
+                  <th scope="col" class="cd-col-ttl">{{ 'cockpit.historyCleanup.cleanableData.col.ttl' | translate }}</th>
+                </tr>
+              </thead>
+            }
 
-      </table>
-    </div>
-    </div>
+            <tbody>
+              @for (item of items; track item.id + item.version) {
+
+                @if (currentTab !== 'batch') {
+                  <tr>
+                    <th scope="row" class="cd-name-cell">
+                      <div class="cd-def-content">
+                        <div class="cd-def-name-row">
+                          @if (item.routerLink) {
+                            <a class="cd-def-name" [routerLink]="item.routerLink">{{ item.name }}</a>
+                          } @else {
+                            <span class="cd-def-name">{{ item.name }}</span>
+                          }
+                          @if (item.version !== undefined) {
+                            <span class="cd-version-badge">v{{ item.version }}</span>
+                          }
+                        </div>
+                      </div>
+                    </th>
+                    <td class="cd-tenant" [style.display]="hasTenant ? '' : 'none'">{{ item.tenantId ?? '—' }}</td>
+                    <td class="cd-num">{{ item.finished }}</td>
+                    <td class="cd-num">
+                      <span [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">{{ item.cleanable }}</span>
+                    </td>
+                    <td>
+                      @if (item.ttl !== null) {
+                        <span class="cd-ttl-pill">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                          {{ item.ttlLabel }}
+                        </span>
+                      } @else {
+                        <span class="cd-badge-never">
+                          <span class="cd-badge-dot" aria-hidden="true"></span>
+                          {{ item.ttlLabel }} · {{ 'cockpit.historyCleanup.cleanableData.neverCleaned' | translate }}
+                        </span>
+                      }
+                    </td>
+                    <td class="cd-actions-cell">
+                      <button type="button" class="cd-action-btn" [attr.aria-label]="item.ttlAriaLabel" (click)="onTtlClick(item, $event)">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                        {{ 'cockpit.historyCleanup.cleanableData.action.edit' | translate }}
+                      </button>
+                    </td>
+                  </tr>
+                }
+
+                @if (currentTab === 'batch') {
+                  <tr>
+                    <th scope="row" class="cd-name-cell">{{ item.name }}</th>
+                    <td class="cd-num">{{ item.finished }}</td>
+                    <td class="cd-num" [class.cd-cleanable--pos]="item.cleanable > 0" [class.cd-cleanable--zero]="item.cleanable === 0">
+                      {{ item.cleanable }}
+                    </td>
+                    <td>
+                      @if (item.ttl !== null) {
+                        <span class="cd-ttl-pill" [title]="'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                          {{ item.ttlLabel }}
+                          <span class="cd-sr-only">{{ 'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate }}</span>
+                        </span>
+                      } @else {
+                        <span class="cd-badge-never" [title]="'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate">
+                          <span class="cd-badge-dot" aria-hidden="true"></span>
+                          {{ item.ttlLabel }} · {{ 'cockpit.historyCleanup.cleanableData.neverCleaned' | translate }}
+                          <span class="cd-sr-only">{{ 'cockpit.historyCleanup.cleanableData.batch.ttlTooltip' | translate }}</span>
+                        </span>
+                      }
+                    </td>
+                  </tr>
+                }
+
+              }
+            </tbody>
+
+          </table>
+        </div>
+      </div>
+    }
   }
 
 </section>

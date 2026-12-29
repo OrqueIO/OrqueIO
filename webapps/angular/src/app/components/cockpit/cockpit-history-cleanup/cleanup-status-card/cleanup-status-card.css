@@ -47,10 +47,14 @@
 }
 
 .cs-icon-box--disabled,
-.cs-icon-box--noSchedule,
-.cs-icon-box--loadError {
+.cs-icon-box--noSchedule {
   background: #f1f5f9;
   color: #475569;
+}
+
+.cs-icon-box--loadError {
+  background: #fee2e2;
+  color: #dc2626;
 }
 
 /* Rotating arrow (running state) */
@@ -112,7 +116,8 @@
   color: #2563eb;
 }
 
-.cs-state-badge--failed {
+.cs-state-badge--failed,
+.cs-state-badge--loadError {
   background: #fef2f2;
   color: #b91c1c;
 }
@@ -164,10 +169,26 @@
   background: #ffffff;
   color: #374151;
   border: 1px solid #e5e7eb;
+  box-shadow: none;
 }
 
-.cs-btn--retry:hover {
+/* :not(:disabled) brings specificity to (0,3,0), matching .cs-btn:hover:not(:disabled) —
+   since this rule is declared later it wins, preventing the primary blue hover from leaking in */
+.cs-btn--retry:hover:not(:disabled) {
   background: #f9fafb;
+  color: #374151;
+}
+
+.cs-btn--retry:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 10px;
+  color: #374151;
+}
+
+.cs-btn--retry:active {
+  background: #f3f4f6;
+  color: #374151;
 }
 
 /* Disabled button wrapper (keyboard-accessible tooltip) */
@@ -297,10 +318,6 @@
 @keyframes cs-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
-}
-
-.cs-load-error-text {
-  font-size: 14px;
 }
 
 /* Action error */

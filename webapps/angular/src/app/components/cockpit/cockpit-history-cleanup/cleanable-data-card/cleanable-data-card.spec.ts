@@ -485,24 +485,52 @@ describe('CleanableDataCardComponent', () => {
   });
 
 
-  it('shows empty cell when items list is empty', async () => {
+  it('shows empty frame when items list is empty', async () => {
     await create({
       getCleanableProcessReport: vi.fn().mockReturnValue(of([])),
       getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 0 }))
     });
-    const emptyCell = el.querySelector('.cd-empty-cell');
-    expect(emptyCell).not.toBeNull();
+    expect(el.querySelector('.cd-frame')).not.toBeNull();
+    expect(el.querySelector('.cd-frame-title')).not.toBeNull();
+    expect(el.querySelector('.cd-toolbar')).toBeNull();
+    expect(el.querySelector('.cd-table-container')).toBeNull();
   });
 
-  it('empty message key changes with tab', async () => {
+  it('empty frame shows filtered title when compact=true', async () => {
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(of([])),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 0 }))
+    });
+    expect(comp.compact).toBe(true);
+    expect(comp.emptyTitleKey).toContain('process.filtered');
+    expect(comp.emptyHasFilterHint).toBe(true);
+    expect(el.querySelector('.cd-frame-desc')).not.toBeNull();
+  });
+
+  it('empty frame shows unfiltered title when compact=false', async () => {
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(of([])),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(of({ count: 0 }))
+    });
+    comp.compact = false;
+    fixture.detectChanges();
+    expect(comp.emptyTitleKey).toContain('process.all');
+    expect(comp.emptyHasFilterHint).toBe(false);
+  });
+
+  it('emptyTitleKey changes with tab and compact state', async () => {
     await create();
-    expect(comp.emptyMessageKey).toContain('process');
-    comp.currentTab = 'decision';
-    expect(comp.emptyMessageKey).toContain('decision');
+    comp.currentTab = 'process'; comp.compact = true;
+    expect(comp.emptyTitleKey).toContain('process.filtered');
+    comp.compact = false;
+    expect(comp.emptyTitleKey).toContain('process.all');
+    comp.currentTab = 'decision'; comp.compact = true;
+    expect(comp.emptyTitleKey).toContain('decision.filtered');
     comp.currentTab = 'case';
-    expect(comp.emptyMessageKey).toContain('case');
+    expect(comp.emptyTitleKey).toContain('case.filtered');
     comp.currentTab = 'batch';
-    expect(comp.emptyMessageKey).toContain('batch');
+    expect(comp.emptyTitleKey).toContain('batch');
+    expect(comp.emptyHasFilterHint).toBe(false);
   });
 
 
@@ -513,8 +541,53 @@ describe('CleanableDataCardComponent', () => {
     });
     expect(comp.error).toBe(true);
     expect(comp.loading).toBe(false);
-    const errorEl = el.querySelector('.cd-state--error');
+    const errorEl = el.querySelector('.cd-frame.cd-frame--error');
     expect(errorEl).not.toBeNull();
+    const title = el.querySelector('.cd-frame-title');
+    expect(title?.textContent).toContain('loadError.title');
+    const retryBtn = el.querySelector('.cd-retry-btn');
+    expect(retryBtn).not.toBeNull();
+  });
+
+  it('tab badge counts are hidden during error state', async () => {
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(throwError(() => new Error('fail'))),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(throwError(() => new Error('fail')))
+    });
+    expect(comp.error).toBe(true);
+    fixture.detectChanges();
+    const badges = el.querySelectorAll('.cd-seg-badge');
+    expect(badges.length).toBe(0);
+  });
+
+  it('tab badge counts are hidden during loading state', async () => {
+    const slow$ = new Subject<typeof PROCESS_ITEM[]>();
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(slow$),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(new Subject())
+    });
+    expect(comp.loading).toBe(true);
+    fixture.detectChanges();
+    const badges = el.querySelectorAll('.cd-seg-badge');
+    expect(badges.length).toBe(0);
+  });
+
+  it('tab badges reappear once data is loaded', async () => {
+    const slow$ = new Subject<typeof PROCESS_ITEM[]>();
+    const countSubj = new Subject<{ count: number }>();
+    await create({
+      getCleanableProcessReport: vi.fn().mockReturnValue(slow$),
+      getCleanableProcessReportCount: vi.fn().mockReturnValue(countSubj)
+    });
+    expect(comp.loading).toBe(true);
+    slow$.next([PROCESS_ITEM]);
+    slow$.complete();
+    countSubj.next({ count: 1 });
+    countSubj.complete();
+    fixture.detectChanges();
+    expect(comp.loading).toBe(false);
+    const badges = el.querySelectorAll('.cd-seg-badge');
+    expect(badges.length).toBe(4);
   });
 
   it('retry button triggers reload', async () => {

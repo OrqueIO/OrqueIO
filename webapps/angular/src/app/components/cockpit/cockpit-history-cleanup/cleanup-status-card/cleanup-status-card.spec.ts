@@ -347,6 +347,38 @@ describe('CleanupStatusCardComponent', () => {
     expect(comp.state.kind).toBe('loadError');
   });
 
+  it('loadError state shows title, Unavailable badge, and Retry button', async () => {
+    await create({
+      getCleanupConfiguration: vi.fn().mockReturnValue(throwError(() => ({ status: 500 })))
+    });
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('loadError');
+    const title = fixture.nativeElement.querySelector('.cs-title');
+    expect(title?.textContent).toContain('loadError.title');
+    const badge = fixture.nativeElement.querySelector('.cs-state-badge--loadError');
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toContain('badge.loadError');
+    const retryBtn = fixture.nativeElement.querySelector('.cs-btn--retry');
+    expect(retryBtn).not.toBeNull();
+  });
+
+  it('onLoadRetry re-fetches after loadError', async () => {
+    let calls = 0;
+    await create({
+      getCleanupConfiguration: vi.fn().mockImplementation(() => {
+        calls++;
+        return calls === 1
+          ? throwError(() => ({ status: 500 }))
+          : of(CFG_ENABLED);
+      })
+    });
+    fixture.detectChanges();
+    expect(comp.state.kind).toBe('loadError');
+    comp.onLoadRetry();
+    fixture.detectChanges();
+    expect(comp.state.kind).not.toBe('loadError');
+  });
+
   it('shows disabled state when engine not enabled', async () => {
     await create({}, of(CFG_DISABLED), of([]));
     fixture.detectChanges();

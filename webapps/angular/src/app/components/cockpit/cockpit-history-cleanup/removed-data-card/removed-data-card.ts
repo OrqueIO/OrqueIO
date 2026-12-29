@@ -203,7 +203,8 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
 
   activePeriod: PeriodKey = '24h';
   loading = false;
-  error = false;
+  metricsDisabled = false;
+  loadError = false;
   metrics: MetricData[] = [];
   allZero = true;
 
@@ -234,7 +235,8 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
     this.reload$.pipe(
       switchMap(() => {
         this.loading = true;
-        this.error = false;
+        this.metricsDisabled = false;
+        this.loadError = false;
         this.cdr.markForCheck();
 
         const now = Date.now();
@@ -267,8 +269,10 @@ export class RemovedDataCardComponent implements OnInit, OnChanges, OnDestroy {
           casePrev:     prevSumCalls['case'],
           batchPrev:    prevSumCalls['batch'],
         }).pipe(
-          catchError(() => {
-            this.error = true;
+          catchError((err: any) => {
+            const isMetricsOff = err?.status === 500 && err?.error?.type === 'NullPointerException';
+            this.metricsDisabled = isMetricsOff;
+            this.loadError = !isMetricsOff;
             this.loading = false;
             this.cdr.markForCheck();
             return EMPTY;
