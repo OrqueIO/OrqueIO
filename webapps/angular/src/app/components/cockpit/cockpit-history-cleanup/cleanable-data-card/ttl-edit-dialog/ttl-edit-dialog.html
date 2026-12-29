@@ -143,6 +143,13 @@
         </div>
       }
 
+      <!-- 403 Forbidden (amber) -->
+      @if (saveForbidden) {
+        <div class="ttl-enforce-error" role="alert">
+          {{ 'cockpit.historyCleanup.ttl.error403' | translate }}
+        </div>
+      }
+
       <!-- Save error (red) -->
       @if (saveError) {
         <div class="ttl-save-error" role="alert">

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { Observable, of } from 'rxjs';
+import { BehaviorSubject, Observable, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { AdminService } from '../../../services/admin/admin.service';
 
@@ -90,6 +90,17 @@ export interface SiblingDefinition {
 export class HistoryCleanupService extends AdminService {
 
   enforceHistoryTimeToLive = false;
+
+  // Admin status is inferred from GET batch cleanable-count: 200 → likely admin, 403 → non-admin.
+  // Engine admins (adminGroups / adminUsers) bypass permission checks and always get 200.
+  // A non-admin with READ_HISTORY on BATCH would also receive 200 and appear as admin here;
+  // the POST 403 safety net (sessionDisabled) covers that edge case at trigger time.
+  private readonly adminStatusSubject = new BehaviorSubject<boolean | null>(null);
+  readonly isAdmin$ = this.adminStatusSubject.asObservable();
+
+  notifyAdminStatus(isAdmin: boolean): void {
+    this.adminStatusSubject.next(isAdmin);
+  }
 
   private readonly historyUrl = `${this.engineUrl}/history`;
 

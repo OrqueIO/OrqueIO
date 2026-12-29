@@ -336,6 +336,13 @@ describe('isTimeInWindow with ISO dates (full timestamp comparison)', () => {
 describe('CleanupStatusCardComponent', () => {
   beforeAll(() => { initTestEnvironment(); });
 
+  // Pin Date to a fixed time outside the cleanup window (23:00–03:00) so that
+  // tests expecting state.kind === 'scheduled' are stable at any real clock time.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW_OUTSIDE_WINDOW);
+  });
+
   let fixture: ComponentFixture<CleanupStatusCardComponent>;
   let comp: CleanupStatusCardComponent;
   let svc: ReturnType<typeof makeSvc>;
@@ -347,7 +354,8 @@ describe('CleanupStatusCardComponent', () => {
       getCleanupJobs: vi.fn().mockReturnValue(jobsResult),
       triggerCleanup: vi.fn().mockReturnValue(of({ id: 'j1' })),
       setJobRetries: vi.fn().mockReturnValue(of(undefined)),
-      getJobStacktrace: vi.fn().mockReturnValue(of('stack trace here'))
+      getJobStacktrace: vi.fn().mockReturnValue(of('stack trace here')),
+      isAdmin$: of(null as boolean | null)
     };
   }
 
@@ -380,7 +388,10 @@ describe('CleanupStatusCardComponent', () => {
     comp = fixture.componentInstance;
   }
 
-  afterEach(() => { TestBed.resetTestingModule(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    TestBed.resetTestingModule();
+  });
 
 
   it('starts in loading state before first fetch completes', async () => {
@@ -599,14 +610,34 @@ describe('CleanupStatusCardComponent', () => {
     expect((svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(initCalls);
   });
 
-  it('shows 403 error when triggerCleanup returns 403', async () => {
+  it('sets sessionDisabled and clears actionError when triggerCleanup returns 403', async () => {
     await create({
       triggerCleanup: vi.fn().mockReturnValue(throwError(() => ({ status: 403, error: null })))
     });
     fixture.detectChanges();
     comp.onConfirmCleanup();
     fixture.detectChanges();
-    expect(comp.actionError).toContain('cleanup.error.403');
+    expect(comp.sessionDisabled).toBe(true);
+    expect(comp.actionError).toBe('');
+  });
+
+  it('button is disabled when isAdmin is false', async () => {
+    const adminSubject = new Subject<boolean | null>();
+    await create({ isAdmin$: adminSubject.asObservable() });
+    fixture.detectChanges();
+    adminSubject.next(false);
+    fixture.detectChanges();
+    expect(comp.isAdmin).toBe(false);
+  });
+
+  it('button is not disabled when isAdmin is true', async () => {
+    const adminSubject = new Subject<boolean | null>();
+    await create({ isAdmin$: adminSubject.asObservable() });
+    fixture.detectChanges();
+    adminSubject.next(true);
+    fixture.detectChanges();
+    expect(comp.isAdmin).toBe(true);
+    expect(comp.sessionDisabled).toBe(false);
   });
 
   it('shows server message when triggerCleanup returns 400 with message', async () => {
@@ -678,7 +709,7 @@ describe('CleanupStatusCardComponent', () => {
     expect((svc.getCleanupConfiguration as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(initCalls);
   });
 
-  it('shows retry error when any setJobRetries fails', async () => {
+  it('shows generic retry error when any setJobRetries fails (non-403)', async () => {
     const job = makeJob({ retries: 0, exceptionMessage: 'err' });
     await create(
       { setJobRetries: vi.fn().mockReturnValue(throwError(() => ({ status: 500 }))) },
@@ -688,7 +719,22 @@ describe('CleanupStatusCardComponent', () => {
     fixture.detectChanges();
     comp.onRetry();
     fixture.detectChanges();
-    expect(comp.actionError).toContain('retry.error');
+    expect(comp.actionError).toContain('cleanup.retry.error');
+    expect(comp.retryDisabled).toBe(false);
+  });
+
+  it('shows 403 retry error and sets retryDisabled when setJobRetries returns 403', async () => {
+    const job = makeJob({ retries: 0, exceptionMessage: 'err' });
+    await create(
+      { setJobRetries: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))) },
+      of(CFG_ENABLED),
+      of([job])
+    );
+    fixture.detectChanges();
+    comp.onRetry();
+    fixture.detectChanges();
+    expect(comp.retryDisabled).toBe(true);
+    expect(comp.actionError).toContain('cleanup.retry.error.403');
   });
 
 

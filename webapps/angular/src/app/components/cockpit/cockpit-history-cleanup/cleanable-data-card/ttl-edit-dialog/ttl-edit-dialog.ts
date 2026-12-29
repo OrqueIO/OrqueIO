@@ -59,6 +59,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   saving = false;
   saveError = '';
   saveErrorDetail = '';
+  saveForbidden = false;
   pasteError = '';
   versions: SiblingDefinition[] = [];
   applyToAll = false;
@@ -299,6 +300,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
     this.saving = true;
     this.saveError = '';
     this.saveErrorDetail = '';
+    this.saveForbidden = false;
     this.cdr.markForCheck();
 
     this.svc.updateHistoryTimeToLive(
@@ -315,7 +317,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
        error: (err: SaveErr) => {
          this.saving = false;
          if (err.status === 403) {
-           this.saveError = this.translateSvc.instant('cockpit.historyCleanup.ttl.error403');
+           this.saveForbidden = true;
          } else if (TtlEditDialogComponent.isNullRefusal(err)) {
            this.svc.enforceHistoryTimeToLive = true;
            this.mode = 'update';
@@ -332,6 +334,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
     this.saving = true;
     this.saveError = '';
     this.saveErrorDetail = '';
+    this.saveForbidden = false;
     this.pendingReload = false;
     this.cdr.markForCheck();
 
@@ -343,7 +346,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
         this.svc.updateHistoryTimeToLive(kind, def.id, targetDays).pipe(
           map(() => ({ def, ok: true as const })),
           catchError((e: SaveErr) =>
-            of({ def, ok: false as const, msg: e.error?.message ?? '', isNullRefusal: TtlEditDialogComponent.isNullRefusal(e) })
+            of({ def, ok: false as const, msg: e.error?.message ?? '', isNullRefusal: TtlEditDialogComponent.isNullRefusal(e), is403: e.status === 403 })
           )
         ),
         3
@@ -352,7 +355,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(results => {
       const okCount = results.filter(r => r.ok).length;
-      const failed = results.filter(r => !r.ok) as { def: SiblingDefinition; ok: false; msg: string; isNullRefusal: boolean }[];
+      const failed = results.filter(r => !r.ok) as { def: SiblingDefinition; ok: false; msg: string; isNullRefusal: boolean; is403: boolean }[];
 
       this.saving = false;
 
@@ -366,6 +369,10 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
       } else if (failed.some(r => r.isNullRefusal)) {
         this.svc.enforceHistoryTimeToLive = true;
         this.mode = 'update';
+        this.pendingReload = okCount > 0;
+        this.cdr.markForCheck();
+      } else if (failed.some(r => r.is403)) {
+        this.saveForbidden = true;
         this.pendingReload = okCount > 0;
         this.cdr.markForCheck();
       } else {

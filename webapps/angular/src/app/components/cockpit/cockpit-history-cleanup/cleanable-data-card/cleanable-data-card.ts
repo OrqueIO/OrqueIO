@@ -94,6 +94,7 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
   loading = false;
   error = false;
+  batchForbidden = false;
   items: NormalizedItem[] = [];
   totalCount = 0;
   tabCounts: Partial<Record<TabKey, number>> = {};
@@ -175,7 +176,13 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
           process:  this.svc.getCleanableProcessReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
           decision: this.svc.getCleanableDecisionReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
           case:     this.svc.getCleanableCaseReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
-          batch:    this.svc.getCleanableBatchReportCount(this.compact).pipe(catchError(() => of({ count: 0 }))),
+          batch:    this.svc.getCleanableBatchReportCount(this.compact).pipe(
+            map(r => { this.svc.notifyAdminStatus(true); this.batchForbidden = false; return r; }),
+            catchError((err: { status: number }) => {
+              if (err.status === 403) { this.svc.notifyAdminStatus(false); this.batchForbidden = true; }
+              return of({ count: 0 });
+            })
+          ),
         })
       ),
       takeUntilDestroyed(this.destroyRef)
@@ -307,8 +314,19 @@ export class CleanableDataCardComponent implements OnInit, OnChanges {
 
       case 'batch':
         return forkJoin({
-          items: this.svc.getCleanableBatchReport(compact, firstResult, pageSize, sortOrder),
-          count: this.svc.getCleanableBatchReportCount(compact)
+          items: this.svc.getCleanableBatchReport(compact, firstResult, pageSize, sortOrder).pipe(
+            catchError((err: { status: number }) => {
+              if (err.status === 403) return of([] as CleanableBatchReportItem[]);
+              throw err;
+            })
+          ),
+          count: this.svc.getCleanableBatchReportCount(compact).pipe(
+            map(r => { this.svc.notifyAdminStatus(true); this.batchForbidden = false; return r; }),
+            catchError((err: { status: number }) => {
+              if (err.status === 403) { this.svc.notifyAdminStatus(false); this.batchForbidden = true; return of({ count: 0 }); }
+              throw err;
+            })
+          )
         }).pipe(map(r => ({
           items: r.items.map(i => this.normalizeBatch(i)),
           rawItems: r.items as RawPageItem[],

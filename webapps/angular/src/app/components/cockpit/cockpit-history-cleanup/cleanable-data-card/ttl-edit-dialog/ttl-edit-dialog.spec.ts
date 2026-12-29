@@ -560,8 +560,8 @@ describe('TtlEditDialogComponent', () => {
     });
     comp.daysStr = '90';
     comp.save();
-    expect(comp.saveError).toContain('error403');
-    expect(comp.saveErrorDetail).toBe('');
+    expect(comp.saveForbidden).toBe(true);
+    expect(comp.saveError).toBe('');
   });
 
   it('generic error: saveError=errorGenericSave, saveErrorDetail=raw message', async () => {

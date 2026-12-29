@@ -86,6 +86,7 @@ describe('CleanableDataCardComponent', () => {
       getCleanableBatchReport: vi.fn().mockReturnValue(of([BATCH_ITEM])),
       getCleanableBatchReportCount: vi.fn().mockReturnValue(of({ count: 1 })),
       updateHistoryTimeToLive: vi.fn().mockReturnValue(of(undefined)),
+      notifyAdminStatus: vi.fn(),
     };
   }
 
@@ -873,6 +874,47 @@ describe('CleanableDataCardComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('.cd-badge-never')).not.toBeNull();
     expect(el.querySelector('.cd-ttl-pill')).toBeNull();
+  });
+
+  it('batch tab: shows lock frame and sets batchForbidden when batch count returns 403', async () => {
+    await create({
+      getCleanableBatchReportCount: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))),
+      getCleanableBatchReport: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))),
+    });
+    fixture.detectChanges();
+    const batchTab = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    batchTab.click();
+    fixture.detectChanges();
+    expect(comp.batchForbidden).toBe(true);
+    const lockFrame = el.querySelector('.cd-frame');
+    expect(lockFrame?.textContent).toContain('cockpit.historyCleanup.batch.adminOnly.title');
+  });
+
+  it('batch tab: hides count badge when batchForbidden', async () => {
+    await create({
+      getCleanableBatchReportCount: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))),
+      getCleanableBatchReport: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))),
+    });
+    fixture.detectChanges();
+    const batchTabBtn = el.querySelectorAll('[role="tab"]')[3] as HTMLElement;
+    // The batch badge should not be rendered when forbidden
+    const badgesBeforeSwitch = batchTabBtn.querySelectorAll('.cd-seg-badge');
+    expect(badgesBeforeSwitch.length).toBe(0);
+  });
+
+  it('batch tab: notifies admin=false when batch count returns 403', async () => {
+    await create({
+      getCleanableBatchReportCount: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))),
+      getCleanableBatchReport: vi.fn().mockReturnValue(throwError(() => ({ status: 403 }))),
+    });
+    fixture.detectChanges();
+    expect(svc.notifyAdminStatus).toHaveBeenCalledWith(false);
+  });
+
+  it('batch tab: notifies admin=true when batch count returns 200', async () => {
+    await create();
+    fixture.detectChanges();
+    expect(svc.notifyAdminStatus).toHaveBeenCalledWith(true);
   });
 
   it('does NOT re-fetch on language change: re-normalizes items in place (no REST call)', async () => {

@@ -17,7 +17,7 @@
                 class="cd-seg-tab"
                 (click)="setTab(key)">
           {{ ('cockpit.historyCleanup.cleanableData.tab.' + key) | translate }}
-          @if (!(loading || error)) {
+          @if (!(loading || error) && !(key === 'batch' && batchForbidden)) {
             <span class="cd-seg-badge" [class.cd-seg-badge--active]="currentTab === key">
               {{ tabCounts[key] ?? 0 }}
             </span>
@@ -76,7 +76,17 @@
       </div>
     }
 
-    @if (items.length === 0) {
+    @if (currentTab === 'batch' && batchForbidden) {
+      <div class="cd-frame" role="status">
+        <div class="cd-frame-icon cd-frame-icon--neutral" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </div>
+        <p class="cd-frame-title">{{ 'cockpit.historyCleanup.batch.adminOnly.title' | translate }}</p>
+      </div>
+    } @else if (items.length === 0) {
       <div class="cd-frame" role="status">
         <div class="cd-frame-icon cd-frame-icon--neutral" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -91,7 +101,7 @@
       </div>
     }
 
-    @if (items.length > 0) {
+    @if (!(currentTab === 'batch' && batchForbidden) && items.length > 0) {
       <div class="cd-content">
         <div class="cd-toolbar">
           <span class="cd-results-info">{{ 'cockpit.historyCleanup.cleanableData.showing' | translate }} {{ footerStart }} - {{ footerEnd }} {{ 'cockpit.historyCleanup.cleanableData.of' | translate }} {{ totalCount }}</span>

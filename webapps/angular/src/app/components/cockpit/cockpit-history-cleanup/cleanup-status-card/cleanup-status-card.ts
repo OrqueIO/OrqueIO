@@ -193,6 +193,9 @@ export class CleanupStatusCardComponent implements OnInit {
   showConfirm = false;
   actionError = '';
   stackTrace: Record<string, string | 'loading' | 'error'> = {};
+  isAdmin: boolean | null = null;
+  sessionDisabled = false;
+  retryDisabled = false;
   private rawConfig: HistoryCleanupConfiguration | null = null;
 
   private prevJobSig: string | undefined = undefined;
@@ -200,6 +203,10 @@ export class CleanupStatusCardComponent implements OnInit {
   private readonly refresh$ = new Subject<void>();
 
   ngOnInit(): void {
+    this.svc.isAdmin$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(isAdmin => { this.isAdmin = isAdmin; this.cdr.markForCheck(); });
+
     this.translateSvc.currentLang$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.cdr.markForCheck());
@@ -440,7 +447,7 @@ export class CleanupStatusCardComponent implements OnInit {
         next: () => { this.refresh$.next(); },
         error: (err: { status: number; error?: { message?: string } }) => {
           if (err.status === 403) {
-            this.actionError = this.translateSvc.instant('cockpit.historyCleanup.cleanup.error.403');
+            this.sessionDisabled = true;
           } else {
             this.actionError = err.error?.message
               || this.translateSvc.instant('cockpit.historyCleanup.cleanup.error.generic');
@@ -470,12 +477,17 @@ export class CleanupStatusCardComponent implements OnInit {
     forkJoin(
       jobs.map(j => this.svc.setJobRetries(j.id, 1).pipe(
         map(() => true as const),
-        catchError(() => of(false as const))
+        catchError((err: { status: number }) => {
+          if (err.status === 403) this.retryDisabled = true;
+          return of(false as const);
+        })
       ))
     ).pipe(takeUntilDestroyed(this.destroyRef))
      .subscribe(results => {
        if (results.some(r => !r)) {
-         this.actionError = this.translateSvc.instant('cockpit.historyCleanup.cleanup.retry.error');
+         this.actionError = this.retryDisabled
+           ? this.translateSvc.instant('cockpit.historyCleanup.cleanup.retry.error.403')
+           : this.translateSvc.instant('cockpit.historyCleanup.cleanup.retry.error');
          this.cdr.markForCheck();
        }
        this.refresh$.next();
