@@ -42,7 +42,8 @@ describe('TtlEditDialogComponent', () => {
   function makeSvc() {
     return {
       updateHistoryTimeToLive: vi.fn().mockReturnValue(of(undefined)),
-      getSiblingDefinitions: vi.fn().mockReturnValue(of([]))
+      getSiblingDefinitions: vi.fn().mockReturnValue(of([])),
+      enforceHistoryTimeToLive: false
     };
   }
 
@@ -75,17 +76,17 @@ describe('TtlEditDialogComponent', () => {
 
   afterEach(() => { TestBed.resetTestingModule(); });
 
-  // ── Preselection ─────────────────────────────────────────────────────
+  // ── Preselection — always Update ─────────────────────────────────────
 
-  it('preselects Update mode when item has a TTL', async () => {
+  it('always preselects Update mode when item has a TTL', async () => {
     await create(BASE_ITEM);
     expect(comp.mode).toBe('update');
     expect(comp.daysStr).toBe('30');
   });
 
-  it('preselects Clear mode when item TTL is null', async () => {
+  it('always preselects Update mode even when item TTL is null', async () => {
     await create(ITEM_NO_TTL);
-    expect(comp.mode).toBe('clear');
+    expect(comp.mode).toBe('update');
     expect(comp.daysStr).toBe('');
   });
 
@@ -108,10 +109,48 @@ describe('TtlEditDialogComponent', () => {
     expect(dialog?.getAttribute('aria-labelledby')).toBe('ttl-title');
   });
 
+  // ── Clear disabled when TTL is null ──────────────────────────────────
+
+  it('clearDisabled is true when item TTL is null', async () => {
+    await create(ITEM_NO_TTL);
+    expect(comp.clearDisabled).toBe(true);
+  });
+
+  it('clearDisabled is false when item TTL is set', async () => {
+    await create(BASE_ITEM);
+    expect(comp.clearDisabled).toBe(false);
+  });
+
+  it('clearDisabled is true when service enforceHistoryTimeToLive is true', async () => {
+    await create(BASE_ITEM, { enforceHistoryTimeToLive: true });
+    expect(comp.clearDisabled).toBe(true);
+  });
+
+  it('onModeChange to Clear is ignored when clearDisabled (TTL null)', async () => {
+    await create(ITEM_NO_TTL);
+    comp.onModeChange('clear');
+    expect(comp.mode).toBe('update');
+  });
+
+  it('onModeChange to Clear is ignored when enforceHistoryTimeToLive is true', async () => {
+    await create(BASE_ITEM, { enforceHistoryTimeToLive: true });
+    comp.onModeChange('clear');
+    expect(comp.mode).toBe('update');
+  });
+
+  it('saveDisabled is true when mode=clear and clearDisabled', async () => {
+    await create(ITEM_NO_TTL);
+    // Force mode to 'clear' bypassing the guard
+    (comp as any).mode = 'clear';
+    expect(comp.saveDisabled).toBe(true);
+  });
+
   // ── Mode toggle ──────────────────────────────────────────────────────
 
   it('input absent from DOM when mode is clear', async () => {
-    await create(ITEM_NO_TTL);
+    await create(BASE_ITEM);
+    comp.onModeChange('clear');
+    fixture.detectChanges();
     expect(el.querySelector<HTMLInputElement>('#ttl-days')).toBeNull();
   });
 
@@ -129,13 +168,14 @@ describe('TtlEditDialogComponent', () => {
 
   it('switching to Update inserts input into DOM', async () => {
     await create(ITEM_NO_TTL);
-    comp.onModeChange('update');
-    fixture.detectChanges();
+    // Start is update but input is shown; just verify the input is there
     expect(el.querySelector<HTMLInputElement>('#ttl-days')).not.toBeNull();
   });
 
   it('focus moves to input when switching to update mode', async () => {
-    await create(ITEM_NO_TTL);
+    await create(BASE_ITEM);
+    comp.onModeChange('clear');
+    fixture.detectChanges();
     vi.useFakeTimers();
     try {
       const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus');
@@ -175,7 +215,7 @@ describe('TtlEditDialogComponent', () => {
     expect(comp.daysStr).toBe('30');
   });
 
-  // ── Validation ───────────────────────────────────────────────────────
+  // ── Validation — only after interaction ──────────────────────────────
 
   it('validationError is empty when mode=clear', async () => {
     await create(BASE_ITEM);
@@ -239,6 +279,36 @@ describe('TtlEditDialogComponent', () => {
     comp.daysStr = '-5';
     comp.onDaysBlur();
     expect(comp.showError).toBe(true);
+  });
+
+  it('touched resets on mode change — no premature validation error', async () => {
+    await create(BASE_ITEM);
+    comp.touched = true;
+    comp.daysStr = '';
+    comp.onModeChange('clear');
+    comp.onModeChange('update');
+    expect(comp.touched).toBe(false);
+    expect(comp.showError).toBe(false);
+  });
+
+  // ── Error clearing ───────────────────────────────────────────────────
+
+  it('saveError is cleared on mode change', async () => {
+    await create(BASE_ITEM);
+    comp.saveError = 'some error';
+    comp.saveErrorDetail = 'detail';
+    comp.onModeChange('clear');
+    expect(comp.saveError).toBe('');
+    expect(comp.saveErrorDetail).toBe('');
+  });
+
+  it('saveError is cleared on value input', async () => {
+    await create(BASE_ITEM);
+    comp.saveError = 'some error';
+    comp.saveErrorDetail = 'detail';
+    comp.onDaysInput({ target: { value: '60' } } as unknown as Event);
+    expect(comp.saveError).toBe('');
+    expect(comp.saveErrorDetail).toBe('');
   });
 
   // ── Numeric input filter ─────────────────────────────────────────────
@@ -331,10 +401,12 @@ describe('TtlEditDialogComponent', () => {
     expect(comp.pasteError).toBe('');
   });
 
-  // ── isUnchanged / saveDisabled ───────────────────────────────────────
+  // ── isUnchanged / saveDisabled / noChanges ───────────────────────────
 
   it('isUnchanged when Clear selected and original TTL is null', async () => {
     await create(ITEM_NO_TTL);
+    // With the fix, mode starts as 'update'. Force clear for this invariant check.
+    (comp as any).mode = 'clear';
     expect(comp.isUnchanged).toBe(true);
   });
 
@@ -369,6 +441,24 @@ describe('TtlEditDialogComponent', () => {
     expect(comp.saveDisabled).toBe(false);
   });
 
+  it('noChanges is true when isUnchanged and isValid', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '30';
+    expect(comp.noChanges).toBe(true);
+  });
+
+  it('noChanges is false when value is changed', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '90';
+    expect(comp.noChanges).toBe(false);
+  });
+
+  it('noChanges is false when input is invalid', async () => {
+    await create(BASE_ITEM);
+    comp.daysStr = '';
+    expect(comp.noChanges).toBe(false);
+  });
+
   // ── Save — success ───────────────────────────────────────────────────
 
   it('save calls updateHistoryTimeToLive with kind, definitionId, and parsed days', async () => {
@@ -380,7 +470,7 @@ describe('TtlEditDialogComponent', () => {
 
   it('save with Clear mode sends null', async () => {
     await create(BASE_ITEM);
-    comp.mode = 'clear';
+    comp.onModeChange('clear');
     comp.save();
     expect(svc.updateHistoryTimeToLive).toHaveBeenCalledWith('process', 'pid1', null);
   });
@@ -409,19 +499,59 @@ describe('TtlEditDialogComponent', () => {
     expect(svc.updateHistoryTimeToLive).not.toHaveBeenCalled();
   });
 
-  // ── Save — error ─────────────────────────────────────────────────────
+  // ── Save — null refusal (amber, enforce) ─────────────────────────────
 
-  it('shows error message on save failure', async () => {
-    const err = { status: 500, error: { message: 'Server error' } };
+  it('null refusal by type field: sets enforceHistoryTimeToLive, mode=update, no saveError', async () => {
+    const err = { status: 400, error: { type: 'NotAllowedException', message: 'Null historyTimeToLive values are not allowed' } };
+    await create(BASE_ITEM, {
+      updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => err))
+    });
+    comp.onModeChange('clear');
+    comp.save();
+    expect(svc.enforceHistoryTimeToLive).toBe(true);
+    expect(comp.mode).toBe('update');
+    expect(comp.saveError).toBe('');
+  });
+
+  it('null refusal by message text: same behavior when type field is absent', async () => {
+    const err = { status: 400, error: { message: 'Null historyTimeToLive values are not allowed' } };
+    await create(BASE_ITEM, {
+      updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => err))
+    });
+    comp.onModeChange('clear');
+    comp.save();
+    expect(svc.enforceHistoryTimeToLive).toBe(true);
+    expect(comp.mode).toBe('update');
+    expect(comp.saveError).toBe('');
+  });
+
+  it('after null refusal clearDisabled becomes true', async () => {
+    const err = { status: 400, error: { type: 'NotAllowedException', message: 'Null historyTimeToLive values are not allowed' } };
+    await create(BASE_ITEM, {
+      updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => err))
+    });
+    comp.onModeChange('clear');
+    comp.save();
+    expect(comp.clearDisabled).toBe(true);
+  });
+
+  it('enforceRequired getter reflects service flag', async () => {
+    await create(BASE_ITEM, { enforceHistoryTimeToLive: true });
+    expect(comp.enforceRequired).toBe(true);
+  });
+
+  it('400 without NotAllowedException type or message does NOT set enforce flag', async () => {
+    const err = { status: 400, error: { type: 'BadUserRequestException', message: 'Some other error' } };
     await create(BASE_ITEM, {
       updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => err))
     });
     comp.daysStr = '90';
     comp.save();
-    fixture.detectChanges();
-    expect(comp.saveError).toBe('Server error');
-    expect(comp.saving).toBe(false);
+    expect(svc.enforceHistoryTimeToLive).toBe(false);
+    expect(comp.saveError).toContain('errorGenericSave');
   });
+
+  // ── Save — other errors (red box) ────────────────────────────────────
 
   it('shows 403-specific message on 403 error', async () => {
     const err = { status: 403, error: null };
@@ -431,26 +561,31 @@ describe('TtlEditDialogComponent', () => {
     comp.daysStr = '90';
     comp.save();
     expect(comp.saveError).toContain('error403');
+    expect(comp.saveErrorDetail).toBe('');
   });
 
-  it('shows 405-specific message when engine requires TTL (enforceHistoryTimeToLive)', async () => {
-    const err = { status: 405, error: null };
+  it('generic error: saveError=errorGenericSave, saveErrorDetail=raw message', async () => {
+    const err = { status: 500, error: { message: 'Server error' } };
     await create(BASE_ITEM, {
       updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => err))
     });
-    comp.mode = 'clear';
+    comp.daysStr = '90';
     comp.save();
-    expect(comp.saveError).toContain('error405');
+    fixture.detectChanges();
+    expect(comp.saveError).toContain('errorGenericSave');
+    expect(comp.saveErrorDetail).toBe('Server error');
+    expect(comp.saving).toBe(false);
   });
 
-  it('falls back to generic error key when no message on non-403', async () => {
+  it('generic error without message: saveErrorDetail is empty', async () => {
     const err = { status: 500, error: null };
     await create(BASE_ITEM, {
       updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => err))
     });
     comp.daysStr = '90';
     comp.save();
-    expect(comp.saveError).toContain('errorGeneric');
+    expect(comp.saveError).toContain('errorGenericSave');
+    expect(comp.saveErrorDetail).toBe('');
   });
 
   it('does not emit closed on error', async () => {
@@ -663,5 +798,79 @@ describe('TtlEditDialogComponent', () => {
     comp.save();
     expect(comp.saveError).toBeTruthy();
     expect(closedSpy).not.toHaveBeenCalled();
+  });
+
+  it('saveBulk partial failure stores first failure msg in saveErrorDetail', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 30 }
+    ];
+    let callCount = 0;
+    const mockUpdate = vi.fn().mockImplementation(() => {
+      callCount++;
+      return callCount === 1 ? of(undefined) : throwError(() => ({ status: 500, error: { message: 'server fail' } }));
+    });
+    await create(BASE_ITEM, {
+      getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)),
+      updateHistoryTimeToLive: mockUpdate
+    });
+    comp.applyToAll = true;
+    comp.daysStr = '90';
+    comp.save();
+    expect(comp.saveErrorDetail).toBe('server fail');
+  });
+
+  it('saveBulk null refusal sets enforceHistoryTimeToLive and mode=update', async () => {
+    const siblings = [
+      { id: 'pid1', version: 1, historyTimeToLive: 30 },
+      { id: 'pid2', version: 2, historyTimeToLive: 30 }
+    ];
+    const nullRefusalErr = { status: 400, error: { type: 'NotAllowedException', message: 'Null historyTimeToLive values are not allowed' } };
+    await create(BASE_ITEM, {
+      getSiblingDefinitions: vi.fn().mockReturnValue(of(siblings)),
+      updateHistoryTimeToLive: vi.fn().mockReturnValue(throwError(() => nullRefusalErr))
+    });
+    comp.applyToAll = true;
+    comp.onModeChange('clear');
+    comp.save();
+    expect(svc.enforceHistoryTimeToLive).toBe(true);
+    expect(comp.mode).toBe('update');
+    expect(comp.saveError).toBe('');
+  });
+
+  // ── Responsive structure ─────────────────────────────────────────────
+
+  it('renders ttl-header inside ttl-card', async () => {
+    await create();
+    expect(el.querySelector('.ttl-card .ttl-header')).not.toBeNull();
+  });
+
+  it('renders ttl-body inside ttl-card', async () => {
+    await create();
+    expect(el.querySelector('.ttl-card .ttl-body')).not.toBeNull();
+  });
+
+  it('renders ttl-footer inside ttl-card', async () => {
+    await create();
+    expect(el.querySelector('.ttl-card .ttl-footer')).not.toBeNull();
+  });
+
+  it('"No changes" text appears inside ttl-footer-left when noChanges is true', async () => {
+    await create(BASE_ITEM);
+    // mode=update, daysStr='30' (unchanged from ttl=30) → noChanges = true
+    const footerLeft = el.querySelector('.ttl-footer-left');
+    expect(footerLeft).not.toBeNull();
+    expect(footerLeft?.querySelector('.ttl-no-changes')).not.toBeNull();
+  });
+
+  it('"No changes" text is absent from ttl-footer-left after changing value', async () => {
+    await create(BASE_ITEM);
+    // Dispatch real DOM event so onDaysInput → cdr.markForCheck() fires
+    const input = el.querySelector('#ttl-days') as HTMLInputElement;
+    input.value = '15';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    const footerLeft = el.querySelector('.ttl-footer-left');
+    expect(footerLeft?.querySelector('.ttl-no-changes')).toBeNull();
   });
 });

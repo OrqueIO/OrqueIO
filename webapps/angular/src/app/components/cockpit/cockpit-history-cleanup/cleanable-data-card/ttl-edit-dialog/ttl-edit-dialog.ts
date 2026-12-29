@@ -27,6 +27,8 @@ import { NormalizedItem } from '../cleanable-data-card';
 
 type TtlMode = 'clear' | 'update';
 
+type SaveErr = { status: number; error?: { type?: string; message?: string } };
+
 @Component({
   selector: 'app-ttl-edit-dialog',
   standalone: true,
@@ -56,6 +58,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   touched = false;
   saving = false;
   saveError = '';
+  saveErrorDetail = '';
   pasteError = '';
   versions: SiblingDefinition[] = [];
   applyToAll = false;
@@ -63,7 +66,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   private pasteErrorTimer: ReturnType<typeof setTimeout> | null = null;
 
   ngOnInit(): void {
-    this.mode = this.item.ttl !== null ? 'update' : 'clear';
+    this.mode = 'update';
     this.daysStr = this.item.ttl !== null ? String(this.item.ttl) : '';
 
     this.translateSvc.currentLang$
@@ -137,8 +140,24 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
     this.cdr.markForCheck();
   }
 
+  get clearDisabled(): boolean {
+    return this.item.ttl === null || this.svc.enforceHistoryTimeToLive;
+  }
+
+  get enforceRequired(): boolean {
+    return this.svc.enforceHistoryTimeToLive;
+  }
+
+  get noChanges(): boolean {
+    return this.isValid && this.isUnchanged;
+  }
+
   onModeChange(mode: TtlMode): void {
+    if (mode === 'clear' && this.clearDisabled) return;
     this.mode = mode;
+    this.touched = false;
+    this.saveError = '';
+    this.saveErrorDetail = '';
     if (mode === 'update' && this.daysStr === '' && this.item.ttl !== null) {
       this.daysStr = String(this.item.ttl);
     }
@@ -191,6 +210,8 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   onDaysInput(event: Event): void {
     this.daysStr = (event.target as HTMLInputElement).value;
     this.pasteError = '';
+    this.saveError = '';
+    this.saveErrorDetail = '';
     this.clearPasteErrorTimer();
     this.cdr.markForCheck();
   }
@@ -237,7 +258,9 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   }
 
   get saveDisabled(): boolean {
-    return this.saving || !this.isValid || this.isUnchanged;
+    if (this.saving) return true;
+    if (this.mode === 'clear' && this.clearDisabled) return true;
+    return !this.isValid || this.isUnchanged;
   }
 
   get showError(): boolean {
@@ -250,6 +273,13 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
 
   get noteText(): string {
     return this.translateSvc.instant('cockpit.historyCleanup.ttl.dialog.note');
+  }
+
+  private static isNullRefusal(err: SaveErr): boolean {
+    return err.status === 400 && (
+      err.error?.type === 'NotAllowedException' ||
+      (err.error?.message ?? '').includes('Null historyTimeToLive')
+    );
   }
 
   save(): void {
@@ -268,6 +298,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   private saveSingle(): void {
     this.saving = true;
     this.saveError = '';
+    this.saveErrorDetail = '';
     this.cdr.markForCheck();
 
     this.svc.updateHistoryTimeToLive(
@@ -281,15 +312,16 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
          this.saved.emit();
          this.closed.emit();
        },
-       error: (err: { status: number; error?: { message?: string } }) => {
+       error: (err: SaveErr) => {
          this.saving = false;
          if (err.status === 403) {
            this.saveError = this.translateSvc.instant('cockpit.historyCleanup.ttl.error403');
-         } else if (err.status === 405) {
-           this.saveError = this.translateSvc.instant('cockpit.historyCleanup.ttl.error405');
+         } else if (TtlEditDialogComponent.isNullRefusal(err)) {
+           this.svc.enforceHistoryTimeToLive = true;
+           this.mode = 'update';
          } else {
-           this.saveError = err.error?.message
-             || this.translateSvc.instant('cockpit.historyCleanup.ttl.errorGeneric');
+           this.saveError = this.translateSvc.instant('cockpit.historyCleanup.ttl.errorGenericSave');
+           this.saveErrorDetail = err.error?.message ?? '';
          }
          this.cdr.markForCheck();
        }
@@ -299,6 +331,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
   private saveBulk(): void {
     this.saving = true;
     this.saveError = '';
+    this.saveErrorDetail = '';
     this.pendingReload = false;
     this.cdr.markForCheck();
 
@@ -309,8 +342,8 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
       mergeMap(def =>
         this.svc.updateHistoryTimeToLive(kind, def.id, targetDays).pipe(
           map(() => ({ def, ok: true as const })),
-          catchError((e: { error?: { message?: string } }) =>
-            of({ def, ok: false as const, msg: e.error?.message ?? '' })
+          catchError((e: SaveErr) =>
+            of({ def, ok: false as const, msg: e.error?.message ?? '', isNullRefusal: TtlEditDialogComponent.isNullRefusal(e) })
           )
         ),
         3
@@ -319,7 +352,7 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(results => {
       const okCount = results.filter(r => r.ok).length;
-      const failed = results.filter(r => !r.ok) as { def: SiblingDefinition; ok: false; msg: string }[];
+      const failed = results.filter(r => !r.ok) as { def: SiblingDefinition; ok: false; msg: string; isNullRefusal: boolean }[];
 
       this.saving = false;
 
@@ -330,15 +363,20 @@ export class TtlEditDialogComponent implements OnInit, AfterViewInit, OnDestroy 
         this.notificationsSvc.addSuccess(msg);
         this.saved.emit();
         this.closed.emit();
+      } else if (failed.some(r => r.isNullRefusal)) {
+        this.svc.enforceHistoryTimeToLive = true;
+        this.mode = 'update';
+        this.pendingReload = okCount > 0;
+        this.cdr.markForCheck();
       } else {
         const failedVersions = failed.map(r => `v${r.def.version}`).join(', ');
-        const serverMsg = failed[0].msg ? ` ${failed[0].msg}` : '';
         this.saveError = this.translateSvc.instant('cockpit.historyCleanup.ttl.partialError', {
           ok: String(okCount),
           n: String(this.versions.length),
           failed: failedVersions
-        }) + serverMsg;
-        this.pendingReload = true;
+        });
+        this.saveErrorDetail = failed[0].msg;
+        this.pendingReload = okCount > 0;
         this.cdr.markForCheck();
       }
     });

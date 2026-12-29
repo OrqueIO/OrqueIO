@@ -89,6 +89,8 @@ export interface SiblingDefinition {
 @Injectable({ providedIn: 'root' })
 export class HistoryCleanupService extends AdminService {
 
+  enforceHistoryTimeToLive = false;
+
   private readonly historyUrl = `${this.engineUrl}/history`;
 
   // --- Cleanable reports ---

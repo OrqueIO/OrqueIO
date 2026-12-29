@@ -41,21 +41,7 @@
           {{ 'cockpit.historyCleanup.ttl.dialog.chooseLegend' | translate }}
         </legend>
 
-        <!-- Clear -->
-        <label class="ttl-radio-card" [class.ttl-radio-card--active]="mode === 'clear'">
-          <input
-            type="radio"
-            name="ttl-mode"
-            class="ttl-radio"
-            [checked]="mode === 'clear'"
-            (change)="onModeChange('clear')">
-          <span class="ttl-radio-text">
-            <span class="ttl-radio-label">{{ 'cockpit.historyCleanup.ttl.dialog.clearLabel' | translate }}</span>
-            <span class="ttl-radio-desc">{{ 'cockpit.historyCleanup.ttl.dialog.clearDesc' | translate }}</span>
-          </span>
-        </label>
-
-        <!-- Update -->
+        <!-- Update (always listed first, always pre-selected) -->
         <label class="ttl-radio-card" [class.ttl-radio-card--active]="mode === 'update'">
           <input
             type="radio"
@@ -103,6 +89,28 @@
             }
           </div>
         </label>
+
+        <!-- Clear -->
+        <label class="ttl-radio-card"
+               [class.ttl-radio-card--active]="mode === 'clear'"
+               [class.ttl-radio-card--disabled]="clearDisabled">
+          <input
+            type="radio"
+            name="ttl-mode"
+            class="ttl-radio"
+            [checked]="mode === 'clear'"
+            [attr.aria-disabled]="clearDisabled ? 'true' : null"
+            [attr.disabled]="clearDisabled ? true : null"
+            (change)="onModeChange('clear')">
+          <span class="ttl-radio-text">
+            <span class="ttl-radio-label">{{ 'cockpit.historyCleanup.ttl.dialog.clearLabel' | translate }}</span>
+            @if (item.ttl === null) {
+              <span class="ttl-radio-desc ttl-radio-desc--muted">{{ 'cockpit.historyCleanup.ttl.dialog.clearAlreadyNotSet' | translate }}</span>
+            } @else {
+              <span class="ttl-radio-desc">{{ 'cockpit.historyCleanup.ttl.dialog.clearDesc' | translate }}</span>
+            }
+          </span>
+        </label>
       </fieldset>
 
       <!-- Apply to all versions -->
@@ -128,24 +136,46 @@
         <span>{{ noteText }}</span>
       </div>
 
-    </div>
+      <!-- Enforce error (amber) -->
+      @if (enforceRequired) {
+        <div class="ttl-enforce-error" role="alert">
+          {{ 'cockpit.historyCleanup.ttl.enforceRequired' | translate }}
+        </div>
+      }
 
-    <!-- Save error -->
-    @if (saveError) {
-      <div class="ttl-save-error" role="alert">{{ saveError }}</div>
-    }
+      <!-- Save error (red) -->
+      @if (saveError) {
+        <div class="ttl-save-error" role="alert">
+          <span>{{ saveError }}</span>
+          @if (saveErrorDetail) {
+            <details class="ttl-save-error-details">
+              <summary>{{ 'cockpit.historyCleanup.ttl.dialog.errorDetails' | translate }}</summary>
+              <span class="ttl-save-error-detail-text">{{ saveErrorDetail }}</span>
+            </details>
+          }
+        </div>
+      }
+
+    </div>
 
     <!-- Footer -->
     <div class="ttl-footer">
-      <button type="button" class="ttl-btn-close" [disabled]="saving" (click)="close()">
-        {{ 'cockpit.historyCleanup.ttl.dialog.close' | translate }}
-      </button>
-      <button type="button" class="ttl-btn-save" [disabled]="saveDisabled" (click)="save()">
-        @if (saving) {
-          <span class="ttl-saving-spinner" aria-hidden="true"></span>
+      <div class="ttl-footer-left">
+        @if (noChanges) {
+          <span class="ttl-no-changes">{{ 'cockpit.historyCleanup.ttl.dialog.noChanges' | translate }}</span>
         }
-        {{ 'cockpit.historyCleanup.ttl.dialog.save' | translate }}
-      </button>
+      </div>
+      <div class="ttl-footer-right">
+        <button type="button" class="ttl-btn-close" [disabled]="saving" (click)="close()">
+          {{ 'cockpit.historyCleanup.ttl.dialog.close' | translate }}
+        </button>
+        <button type="button" class="ttl-btn-save" [disabled]="saveDisabled" (click)="save()">
+          @if (saving) {
+            <span class="ttl-saving-spinner" aria-hidden="true"></span>
+          }
+          {{ 'cockpit.historyCleanup.ttl.dialog.save' | translate }}
+        </button>
+      </div>
     </div>
 
   </section>
