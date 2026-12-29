@@ -43,6 +43,24 @@
         <artifactId>httpcore5-h2</artifactId>
         <version>${version.httpcore5}</version>
       </dependency>
+      <!-- SECURITY override: Spring Boot ${version.spring-boot} manages Tomcat 11.0.22, which is
+           affected by CVE-2026-118028 (RewriteValve, fixed in 11.0.29). Declared BEFORE the
+           Spring Boot BOM import so that it wins over the imported management. -->
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-core</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-el</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.tomcat.embed</groupId>
+        <artifactId>tomcat-embed-websocket</artifactId>
+        <version>${version.tomcat}</version>
+      </dependency>
       <dependency>
         <!-- Import dependency management from Spring Boot -->
         <groupId>org.springframework.boot</groupId>
