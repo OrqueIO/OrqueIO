@@ -34,7 +34,7 @@ export class HistoryCleanupComponent implements OnInit, OnDestroy {
     this.navMenuService.clearMenuItems();
   }
 
-  onCleanableDataReload(): void {
+  onPassCompleted(): void {
     this.cleanableDataReloadToken++;
   }
 }

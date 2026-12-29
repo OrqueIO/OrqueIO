@@ -426,21 +426,47 @@ describe('CleanupStatusCardComponent', () => {
   });
 
 
-  it('emits cleanableDataReload when exiting running state', async () => {
+  it('does not emit passCompleted on first poll', async () => {
+    const job = makeJob({ id: 'j1', dueDate: FUTURE_DUE });
+    const spy = vi.fn();
+    await create({}, of(CFG_ENABLED), of([job]));
+    comp.passCompleted.subscribe(spy);
+    fixture.detectChanges();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('emits passCompleted when job dueDate changes between polls', async () => {
+    const DUE_B = new Date(Date.now() + 20 * 60 * 60 * 1000).toISOString();
     let callCount = 0;
     const getCleanupJobsMock = vi.fn().mockImplementation(() => {
       callCount++;
       return callCount === 1
-        ? of([makeJob({ dueDate: null })])
+        ? of([makeJob({ id: 'j1', dueDate: FUTURE_DUE })])
+        : of([makeJob({ id: 'j1', dueDate: DUE_B })]);
+    });
+    const spy = vi.fn();
+    await create({ getCleanupJobs: getCleanupJobsMock }, of(CFG_ENABLED));
+    comp.passCompleted.subscribe(spy);
+    fixture.detectChanges();
+    expect(spy).not.toHaveBeenCalled();
+
+    (comp as unknown as { poll$: Subject<void> }).poll$.next();
+    fixture.detectChanges();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('emits passCompleted when job disappears between polls', async () => {
+    let callCount = 0;
+    const getCleanupJobsMock = vi.fn().mockImplementation(() => {
+      callCount++;
+      return callCount === 1
+        ? of([makeJob({ id: 'j1', dueDate: null })])
         : of([]);
     });
     const spy = vi.fn();
-
     await create({ getCleanupJobs: getCleanupJobsMock }, of(CFG_NO_WINDOW));
-    comp.cleanableDataReload.subscribe(spy);
+    comp.passCompleted.subscribe(spy);
     fixture.detectChanges();
-
-    expect(comp.state.kind).toBe('running');
     expect(spy).not.toHaveBeenCalled();
 
     (comp as unknown as { poll$: Subject<void> }).poll$.next();
@@ -449,35 +475,35 @@ describe('CleanupStatusCardComponent', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('does not emit cleanableDataReload when staying non-running', async () => {
+  it('does not emit passCompleted when job sig stays the same between polls', async () => {
+    const job = makeJob({ id: 'j1', dueDate: FUTURE_DUE });
     const spy = vi.fn();
-    await create();
-    comp.cleanableDataReload.subscribe(spy);
+    await create({}, of(CFG_ENABLED), of([job]));
+    comp.passCompleted.subscribe(spy);
     fixture.detectChanges();
+
     (comp as unknown as { poll$: Subject<void> }).poll$.next();
     fixture.detectChanges();
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('does not emit cleanableDataReload when entering running state', async () => {
+  it('does not emit passCompleted on loadError (jobSig skipped)', async () => {
     let callCount = 0;
-    const getCleanupJobsMock = vi.fn().mockImplementation(() => {
+    const getCleanupConfigMock = vi.fn().mockImplementation(() => {
       callCount++;
       return callCount === 1
-        ? of([])
-        : of([makeJob({ dueDate: null })]);
+        ? of(CFG_ENABLED)
+        : throwError(() => ({ status: 500 }));
     });
     const spy = vi.fn();
-
-    await create({ getCleanupJobs: getCleanupJobsMock }, of(CFG_NO_WINDOW));
-    comp.cleanableDataReload.subscribe(spy);
+    await create({ getCleanupConfiguration: getCleanupConfigMock });
+    comp.passCompleted.subscribe(spy);
     fixture.detectChanges();
-
-    expect(comp.state.kind).toBe('noSchedule');
+    expect(spy).not.toHaveBeenCalled();
 
     (comp as unknown as { poll$: Subject<void> }).poll$.next();
     fixture.detectChanges();
-    expect(comp.state.kind).toBe('running');
+    expect(comp.state.kind).toBe('loadError');
     expect(spy).not.toHaveBeenCalled();
   });
 

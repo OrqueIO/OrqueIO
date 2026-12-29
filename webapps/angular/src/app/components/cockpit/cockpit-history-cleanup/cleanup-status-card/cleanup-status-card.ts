@@ -174,7 +174,7 @@ export class CleanupStatusCardComponent implements OnInit {
   private translateSvc = inject(TranslateService);
   private destroyRef = inject(DestroyRef);
 
-  @Output() cleanableDataReload = new EventEmitter<void>();
+  @Output() passCompleted = new EventEmitter<void>();
 
   state: CleanupState = { kind: 'loading' };
   showConfirm = false;
@@ -182,7 +182,7 @@ export class CleanupStatusCardComponent implements OnInit {
   stackTrace: Record<string, string | 'loading' | 'error'> = {};
   private rawConfig: HistoryCleanupConfiguration | null = null;
 
-  private wasRunning = false;
+  private prevJobSig: string | undefined = undefined;
   private readonly poll$ = new Subject<void>();
   private readonly refresh$ = new Subject<void>();
 
@@ -194,7 +194,7 @@ export class CleanupStatusCardComponent implements OnInit {
     merge(this.poll$, this.refresh$).pipe(
       switchMap(() => this.fetch()),
       takeUntilDestroyed(this.destroyRef)
-    ).subscribe(next => this.applyState(next));
+    ).subscribe(({ state, jobSig }) => this.applyState(state, jobSig));
 
     this.poll$.next();
 
@@ -211,28 +211,34 @@ export class CleanupStatusCardComponent implements OnInit {
     });
   }
 
-  private fetch(): Observable<CleanupState> {
+  private fetch(): Observable<{ state: CleanupState; jobSig: string | undefined }> {
     return forkJoin({
       config: this.svc.getCleanupConfiguration(),
       jobs: this.svc.getCleanupJobs()
     }).pipe(
       map(({ config, jobs }) => {
         this.rawConfig = config;
-        return computeCleanupState(config, jobs, new Date());
+        const state = computeCleanupState(config, jobs, new Date());
+        const jobSig = jobs
+          .filter(j => !j.suspended)
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map(j => `${j.id}:${j.dueDate ?? 'null'}`)
+          .join(';');
+        return { state, jobSig };
       }),
-      catchError(() => of<CleanupState>({ kind: 'loadError' }))
+      catchError(() => of({ state: { kind: 'loadError' } as CleanupState, jobSig: undefined as string | undefined }))
     );
   }
 
-  private applyState(next: CleanupState): void {
-    const prevRunning = this.wasRunning;
-    const nowRunning = next.kind === 'running';
-    this.wasRunning = nowRunning;
+  private applyState(next: CleanupState, jobSig: string | undefined): void {
+    if (jobSig !== undefined) {
+      if (this.prevJobSig !== undefined && jobSig !== this.prevJobSig) {
+        this.passCompleted.emit();
+      }
+      this.prevJobSig = jobSig;
+    }
     this.state = next;
     this.cdr.markForCheck();
-    if (prevRunning && !nowRunning) {
-      this.cleanableDataReload.emit();
-    }
   }
 
 
