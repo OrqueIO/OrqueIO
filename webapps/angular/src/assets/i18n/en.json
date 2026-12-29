@@ -338,6 +338,7 @@
   "cockpit.historyCleanup.cleanup.info.historyEnabled": "History cleanup: enabled",
   "cockpit.historyCleanup.cleanup.info.nextPass": "Next pass at {{time}}",
   "cockpit.historyCleanup.cleanup.info.nextPassNow": "Next pass: now",
+  "cockpit.historyCleanup.cleanup.info.nextPassOn": "Next pass: {{date}} at {{time}}",
   "cockpit.historyCleanup.removedData.title": "Removed data",
   "cockpit.historyCleanup.removedData.subtitle": "Instances deleted by the history cleanup",
   "cockpit.historyCleanup.removedData.period.aria": "Period",

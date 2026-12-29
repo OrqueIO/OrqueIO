@@ -282,6 +282,7 @@
   "cockpit.historyCleanup.cleanup.info.historyEnabled": "Nettoyage de l'historique : activé",
   "cockpit.historyCleanup.cleanup.info.nextPass": "Prochain passage à {{time}}",
   "cockpit.historyCleanup.cleanup.info.nextPassNow": "Prochain passage : maintenant",
+  "cockpit.historyCleanup.cleanup.info.nextPassOn": "Prochain passage : {{date}} à {{time}}",
   "cockpit.historyCleanup.removedData.title": "Données supprimées",
   "cockpit.historyCleanup.removedData.subtitle": "Instances supprimées par le nettoyage de l'historique",
   "cockpit.historyCleanup.removedData.period.aria": "Période",

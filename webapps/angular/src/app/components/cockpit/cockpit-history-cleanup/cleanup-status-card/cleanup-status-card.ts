@@ -132,6 +132,10 @@ export function isTimeInWindow(
   start: string, end: string, now: Date,
   locale?: string, timeZone?: string
 ): boolean {
+  if (start.includes('T') && end.includes('T')) {
+    const nowMs = now.getTime();
+    return new Date(start).getTime() <= nowMs && nowMs < new Date(end).getTime();
+  }
   const [sh, sm] = extractHHmm(start, locale, timeZone).split(':').map(Number);
   const [eh, em] = extractHHmm(end, locale, timeZone).split(':').map(Number);
   const nowMin = getMinutesInZone(now, timeZone);
@@ -146,6 +150,9 @@ function nextWindowStartMs(
   start: string, now: Date,
   locale?: string, timeZone?: string
 ): number {
+  if (start.includes('T')) {
+    return new Date(start).getTime();
+  }
   const [sh, sm] = extractHHmm(start, locale, timeZone).split(':').map(Number);
   const targetMin = sh * 60 + sm;
   const nowMin = getMinutesInZone(now, timeZone);
@@ -157,6 +164,12 @@ function nextWindowStartMs(
 export function formatWindowTime(t: string, locale?: string, timeZone?: string): string {
   if (!t) return '';
   return extractHHmm(t, locale, timeZone);
+}
+
+function isSameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear()
+    && a.getMonth() === b.getMonth()
+    && a.getDate() === b.getDate();
 }
 
 
@@ -321,9 +334,30 @@ export class CleanupStatusCardComponent implements OnInit {
 
   get cleanupWindowLine(): string {
     if (this.state.kind === 'loading' || this.state.kind === 'loadError' || this.state.kind === 'disabled' || !this.rawConfig) return '';
-    const windowStr = (this.rawConfig.batchWindowStartTime && this.rawConfig.batchWindowEndTime)
-      ? `${formatWindowTime(this.rawConfig.batchWindowStartTime)} – ${formatWindowTime(this.rawConfig.batchWindowEndTime)}`
-      : this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.windowNotConfigured');
+    const locale = this.translateSvc.locale;
+    let windowStr: string;
+    if (this.rawConfig.batchWindowStartTime && this.rawConfig.batchWindowEndTime) {
+      const start = this.rawConfig.batchWindowStartTime;
+      const end   = this.rawConfig.batchWindowEndTime;
+      const startTime = formatWindowTime(start, locale);
+      const endTime   = formatWindowTime(end, locale);
+      if (start.includes('T')) {
+        const startDate = new Date(start);
+        if (!isSameLocalDay(startDate, new Date())) {
+          const startDay = startDate.toLocaleDateString(locale, { weekday: 'short' });
+          const endDate  = new Date(end);
+          windowStr = isSameLocalDay(startDate, endDate)
+            ? `${startDay} ${startTime} – ${endTime}`
+            : `${startDay} ${startTime} – ${endDate.toLocaleDateString(locale, { weekday: 'short' })} ${endTime}`;
+        } else {
+          windowStr = `${startTime} – ${endTime}`;
+        }
+      } else {
+        windowStr = `${startTime} – ${endTime}`;
+      }
+    } else {
+      windowStr = this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.windowNotConfigured');
+    }
     return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.window', { window: windowStr });
   }
 
@@ -332,33 +366,35 @@ export class CleanupStatusCardComponent implements OnInit {
     return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.historyEnabled');
   }
 
-  get runningNextPassLine(): string {
-    if (this.state.kind !== 'running') return '';
-    const { dueDate } = this.state;
+  private formatNextPassLine(dueDate: string | null): string {
     if (!dueDate || new Date(dueDate).getTime() <= Date.now()) {
       return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPassNow');
     }
-    const dtf = new Intl.DateTimeFormat(this.translateSvc.locale, {
+    const due    = new Date(dueDate);
+    const locale = this.translateSvc.locale;
+    const timeStr = new Intl.DateTimeFormat(locale, {
       hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    });
-    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPass', {
-      time: dtf.format(new Date(dueDate))
-    });
+    }).format(due);
+    if (!isSameLocalDay(due, new Date())) {
+      const dateStr = due.toLocaleDateString(locale, {
+        weekday: 'short', month: 'short', day: 'numeric'
+      });
+      return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPassOn', {
+        date: dateStr, time: timeStr
+      });
+    }
+    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPass', { time: timeStr });
+  }
+
+  get runningNextPassLine(): string {
+    if (this.state.kind !== 'running') return '';
+    return this.formatNextPassLine(this.state.dueDate);
   }
 
   get noScheduleNextPassLine(): string {
     if (this.state.kind !== 'noSchedule') return '';
-    const { nextJobDueDate } = this.state;
-    if (!nextJobDueDate) return '';
-    if (new Date(nextJobDueDate).getTime() <= Date.now()) {
-      return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPassNow');
-    }
-    const dtf = new Intl.DateTimeFormat(this.translateSvc.locale, {
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    });
-    return this.translateSvc.instant('cockpit.historyCleanup.cleanup.info.nextPass', {
-      time: dtf.format(new Date(nextJobDueDate))
-    });
+    if (!this.state.nextJobDueDate) return '';
+    return this.formatNextPassLine(this.state.nextJobDueDate);
   }
 
   get iconBoxClass(): string {
@@ -373,6 +409,9 @@ export class CleanupStatusCardComponent implements OnInit {
     const diffMs = targetMs - Date.now();
     const diffMin = Math.round(diffMs / 60_000);
     const rtf = new Intl.RelativeTimeFormat(this.translateSvc.locale, { numeric: 'auto' });
+    if (Math.abs(diffMin) >= 24 * 60) {
+      return rtf.format(Math.round(diffMin / (24 * 60)), 'day');
+    }
     if (Math.abs(diffMin) >= 60) {
       return rtf.format(Math.round(diffMin / 60), 'hour');
     }

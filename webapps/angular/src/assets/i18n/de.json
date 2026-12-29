@@ -321,6 +321,7 @@
   "cockpit.historyCleanup.cleanup.info.historyEnabled": "Verlaufsbereinigung: aktiviert",
   "cockpit.historyCleanup.cleanup.info.nextPass": "Nächster Durchlauf um {{time}}",
   "cockpit.historyCleanup.cleanup.info.nextPassNow": "Nächster Durchlauf: jetzt",
+  "cockpit.historyCleanup.cleanup.info.nextPassOn": "Nächster Durchlauf: {{date}} um {{time}}",
   "cockpit.historyCleanup.removedData.title": "Entfernte Daten",
   "cockpit.historyCleanup.removedData.subtitle": "Durch die Verlaufsbereinigung gelöschte Instanzen",
   "cockpit.historyCleanup.removedData.period.aria": "Zeitraum",

@@ -124,6 +124,58 @@ describe('computeCleanupState', () => {
     }
   });
 
+  it('Monday-only ISO window: not running on Tuesday 18:03 (exact bug scenario)', () => {
+    const cfgMon: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2027-01-04T16:00:00.000Z',
+      batchWindowEndTime:   '2027-01-04T19:00:00.000Z'
+    };
+    const job = makeJob({ id: 'j1', dueDate: '2027-01-04T16:00:00.000Z' });
+    const tue1803 = new Date('2026-12-29T17:03:00.000Z');
+    const result = computeCleanupState(cfgMon, [job], tue1803);
+    expect(result.kind).toBe('scheduled');
+    if (result.kind === 'scheduled') {
+      expect(result.targetMs).toBe(new Date('2027-01-04T16:00:00.000Z').getTime());
+    }
+  });
+
+  it('Monday-only ISO window: running during the actual Monday window', () => {
+    const cfgMon: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2027-01-04T16:00:00.000Z',
+      batchWindowEndTime:   '2027-01-04T19:00:00.000Z'
+    };
+    const job = makeJob({ id: 'j1', dueDate: '2027-01-04T16:00:00.000Z' });
+    const mon1830 = new Date('2027-01-04T17:30:00.000Z');
+    const result = computeCleanupState(cfgMon, [job], mon1830);
+    // dueDate <= now → isJobRunning = true
+    expect(result.kind).toBe('running');
+  });
+
+  it('midnight-spanning ISO window (Mon 17:00 – Tue 12:00): open Tue 10:00', () => {
+    const cfgSpan: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2027-01-04T16:00:00.000Z',
+      batchWindowEndTime:   '2027-01-05T11:00:00.000Z'
+    };
+    const jobRunning = makeJob({ id: 'j1', dueDate: null });
+    const tue10 = new Date('2027-01-05T09:00:00.000Z');
+    const result = computeCleanupState(cfgSpan, [jobRunning], tue10);
+    expect(result.kind).toBe('running');
+  });
+
+  it('midnight-spanning ISO window (Mon 17:00 – Tue 12:00): not open Tue 18:00', () => {
+    const cfgNextWeek: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2027-01-11T16:00:00.000Z',
+      batchWindowEndTime:   '2027-01-12T11:00:00.000Z'
+    };
+    const job = makeJob({ id: 'j1', dueDate: '2027-01-11T16:00:00.000Z' });
+    const tue18 = new Date('2027-01-05T17:00:00.000Z');
+    const result = computeCleanupState(cfgNextWeek, [job], tue18);
+    expect(result.kind).toBe('scheduled');
+  });
+
   it('converts ISO date times to UTC in windowStart/windowEnd', () => {
     const cfgIso: HistoryCleanupConfiguration = {
       enabled: true,
@@ -239,33 +291,44 @@ describe('formatWindowTime', () => {
   });
 });
 
-describe('isTimeInWindow with ISO dates and explicit timezone', () => {
-  it('detects inside midnight-spanning window in UTC', () => {
-    const start = '2026-12-23T22:00:00.000+0100'; // 21:00 UTC
-    const end   = '2026-12-24T06:00:00.000+0100'; // 05:00 UTC
-    const now   = new Date('2024-01-15T22:30:00Z'); // 22:30 UTC — inside 21:00–05:00 window
-    expect(isTimeInWindow(start, end, now, undefined, 'UTC')).toBe(true);
+describe('isTimeInWindow with ISO dates (full timestamp comparison)', () => {
+  // Mon 04/01/2027 17:00–20:00 CET (the scenario from the bug report)
+  const MON_START = '2027-01-04T16:00:00.000Z'; // 17:00 CET
+  const MON_END   = '2027-01-04T19:00:00.000Z'; // 20:00 CET
+
+  it('inside window: now between start and end', () => {
+    const now = new Date('2027-01-04T17:30:00.000Z'); // Mon 18:30 CET
+    expect(isTimeInWindow(MON_START, MON_END, now)).toBe(true);
   });
 
-  it('detects outside midnight-spanning window in UTC', () => {
-    const start = '2026-12-23T22:00:00.000+0100'; // 21:00 UTC
-    const end   = '2026-12-24T06:00:00.000+0100'; // 05:00 UTC
-    const now   = new Date('2024-01-15T10:00:00Z'); // 10:00 UTC — outside
-    expect(isTimeInWindow(start, end, now, undefined, 'UTC')).toBe(false);
+  it('outside window: now before start (tue 18:03 — the exact bug scenario)', () => {
+    const now = new Date('2026-12-29T17:03:00.000Z'); // Tue 29/12 18:03 CET
+    expect(isTimeInWindow(MON_START, MON_END, now)).toBe(false);
   });
 
-  it('detects inside midnight-spanning window in Europe/Paris (UTC+1)', () => {
-    const start = '2026-12-23T22:00:00.000+0100'; // 22:00 Paris
-    const end   = '2026-12-24T06:00:00.000+0100'; // 06:00 Paris
-    const now   = new Date('2024-01-15T21:30:00Z'); // 22:30 Paris — inside 22:00–06:00 window
-    expect(isTimeInWindow(start, end, now, undefined, 'Europe/Paris')).toBe(true);
+  it('outside window: now after end', () => {
+    const now = new Date('2027-01-04T20:00:00.000Z'); // Mon 21:00 CET (past end)
+    expect(isTimeInWindow(MON_START, MON_END, now)).toBe(false);
   });
 
-  it('detects outside midnight-spanning window in Europe/Paris', () => {
-    const start = '2026-12-23T22:00:00.000+0100'; // 22:00 Paris
-    const end   = '2026-12-24T06:00:00.000+0100'; // 06:00 Paris
-    const now   = new Date('2024-01-15T09:00:00Z'); // 10:00 Paris — outside
-    expect(isTimeInWindow(start, end, now, undefined, 'Europe/Paris')).toBe(false);
+  // Midnight-spanning: Mon 17:00 – Tue 12:00 CET
+  const SPAN_START = '2027-01-04T16:00:00.000Z'; // Mon 17:00 CET
+  const SPAN_END   = '2027-01-05T11:00:00.000Z'; // Tue 12:00 CET
+
+  it('midnight-spanning ISO window: Tue 10:00 is inside (Mon 17:00 – Tue 12:00)', () => {
+    const now = new Date('2027-01-05T09:00:00.000Z'); // Tue 10:00 CET
+    expect(isTimeInWindow(SPAN_START, SPAN_END, now)).toBe(true);
+  });
+
+  it('midnight-spanning ISO window: Tue 18:00 is outside (Mon 17:00 – Tue 12:00)', () => {
+    const now = new Date('2027-01-05T17:00:00.000Z'); // Tue 18:00 CET
+    expect(isTimeInWindow(SPAN_START, SPAN_END, now)).toBe(false);
+  });
+
+  it('timezone parameter is ignored for ISO dates (uses full timestamp)', () => {
+    const now = new Date('2027-01-04T17:30:00.000Z');
+    expect(isTimeInWindow(MON_START, MON_END, now, undefined, 'UTC')).toBe(true);
+    expect(isTimeInWindow(MON_START, MON_END, now, undefined, 'Europe/Paris')).toBe(true);
   });
 });
 
@@ -822,6 +885,114 @@ describe('CleanupStatusCardComponent', () => {
     });
   });
 
+
+  describe('cleanupWindowLine with ISO dates (different day)', () => {
+    const CFG_MON_ISO: HistoryCleanupConfiguration = {
+      enabled: true,
+      batchWindowStartTime: '2027-01-04T16:00:00.000Z',
+      batchWindowEndTime:   '2027-01-04T19:00:00.000Z'
+    };
+
+    it('EN: includes day name when window is on a different day', async () => {
+      const job = makeJob({ dueDate: '2027-01-04T16:00:00.000Z' });
+      await create({}, of(CFG_MON_ISO), of([job]));
+      fixture.detectChanges();
+      const line = comp.cleanupWindowLine;
+      expect(line).toContain('info.window');
+      expect(line).toContain('Mon');
+    });
+
+    it('EN: same-day window does not show day name', async () => {
+      const job = makeJob({ dueDate: FUTURE_DUE });
+      await create({}, of(CFG_ENABLED), of([job]));
+      fixture.detectChanges();
+      const line = comp.cleanupWindowLine;
+      expect(line).toContain('23:00');
+      expect(line).not.toMatch(/Mon|Tue|Wed|Thu|Fri|Sat|Sun/);
+    });
+
+    it('midnight-spanning window shows both day names when start and end are on different days', async () => {
+      const cfgSpan: HistoryCleanupConfiguration = {
+        enabled: true,
+        batchWindowStartTime: '2027-01-04T16:00:00.000Z',
+        batchWindowEndTime:   '2027-01-05T11:00:00.000Z'
+      };
+      const job = makeJob({ dueDate: '2027-01-04T16:00:00.000Z' });
+      await create({}, of(cfgSpan), of([job]));
+      fixture.detectChanges();
+      const line = comp.cleanupWindowLine;
+      expect(line).toContain('Mon');
+      expect(line).toContain('Tue');
+    });
+
+    it('FR locale: includes French day name', async () => {
+      const job = makeJob({ dueDate: '2027-01-04T16:00:00.000Z' });
+      await create({}, of(CFG_MON_ISO), of([job]));
+      fixture.detectChanges();
+      const translateSvc = TestBed.inject(TranslateService);
+      (translateSvc as unknown as { locale: string }).locale = 'fr-FR';
+      const line = comp.cleanupWindowLine;
+      expect(line).toContain('lun.');
+    });
+  });
+
+  describe('runningNextPassLine / noScheduleNextPassLine with ISO dates', () => {
+    it('EN: shows nextPassOn with day name when dueDate is not today', async () => {
+      await create();
+      fixture.detectChanges();
+      comp.state = { kind: 'running', dueDate: '2027-01-04T16:00:00.000Z' };
+      const line = comp.runningNextPassLine;
+      expect(line).toContain('nextPassOn');
+      expect(line).toContain('Mon');
+    });
+
+    it('EN: shows nextPass (no date) when dueDate is today', async () => {
+      await create();
+      fixture.detectChanges();
+      const futureDue = new Date(Date.now() + 10 * 60_000).toISOString();
+      comp.state = { kind: 'running', dueDate: futureDue };
+      const line = comp.runningNextPassLine;
+      expect(line).toContain('info.nextPass');
+      expect(line).not.toContain('nextPassOn');
+    });
+
+    it('FR locale: shows nextPassOn with French date format', async () => {
+      await create();
+      fixture.detectChanges();
+      const translateSvc = TestBed.inject(TranslateService);
+      (translateSvc as unknown as { locale: string }).locale = 'fr-FR';
+      comp.state = { kind: 'running', dueDate: '2027-01-04T16:00:00.000Z' };
+      const line = comp.runningNextPassLine;
+      expect(line).toContain('nextPassOn');
+      expect(line).toContain('lun.');
+    });
+
+    it('noScheduleNextPassLine also uses nextPassOn for different-day due date', async () => {
+      await create();
+      fixture.detectChanges();
+      comp.state = { kind: 'noSchedule', nextJobDueDate: '2027-01-04T16:00:00.000Z' };
+      const line = comp.noScheduleNextPassLine;
+      expect(line).toContain('nextPassOn');
+      expect(line).toContain('Mon');
+    });
+  });
+
+  describe('formatRelativeTime with days', () => {
+    it('returns day-unit for diff >= 24 h', () => {
+      const target = Date.now() + 6 * 24 * 60 * 60 * 1000; // 6 days
+      const result = comp.formatRelativeTime(target);
+      // en-US RTF: "in 6 days"
+      expect(result).toMatch(/6/);
+      expect(result).toMatch(/day/);
+    });
+
+    it('returns hour-unit for diff between 1h and 24h', () => {
+      const target = Date.now() + 3 * 60 * 60 * 1000;
+      const result = comp.formatRelativeTime(target);
+      expect(result).toMatch(/3/);
+      expect(result).toMatch(/hour/);
+    });
+  });
 
   describe('cleanupEnabledLine', () => {
     it('returns historyEnabled key when config.enabled=true', async () => {

@@ -338,6 +338,7 @@
   "cockpit.historyCleanup.cleanup.info.historyEnabled": "歷史清理：已啟用",
   "cockpit.historyCleanup.cleanup.info.nextPass": "下次處理時間：{{time}}",
   "cockpit.historyCleanup.cleanup.info.nextPassNow": "下次處理：立即",
+  "cockpit.historyCleanup.cleanup.info.nextPassOn": "下次處理：{{date}} {{time}}",
   "cockpit.historyCleanup.removedData.title": "已刪除資料",
   "cockpit.historyCleanup.removedData.subtitle": "歷史清理刪除的執行個體",
   "cockpit.historyCleanup.removedData.period.aria": "時間段",
