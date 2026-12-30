@@ -8,7 +8,8 @@ import {
   faCogs,
   faSearch,
   faWrench,
-  faExchangeAlt
+  faExchangeAlt,
+  faBroom
 } from '@fortawesome/free-solid-svg-icons';
 import { NavMenuItem } from './navbar/navbar';
 
@@ -76,6 +77,12 @@ export const COCKPIT_MORE_MENU_ITEMS: NavMenuItem[] = [
     icon: faBox,
     label: 'cockpit.menu.deployments',
     route: '/cockpit/deployments',
+    exact: false
+  },
+  {
+    icon: faBroom,
+    label: 'cockpit.menu.historyCleanup',
+    route: '/cockpit/history-cleanup',
     exact: false
   }
 ];

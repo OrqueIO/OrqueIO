@@ -1,0 +1,129 @@
+<section class="rdc-card" aria-label="{{ 'cockpit.historyCleanup.removedData.title' | translate }}">
+  <!-- Header -->
+  <div class="rdc-header">
+    <div class="rdc-header__text">
+      <h2 class="rdc-title">{{ 'cockpit.historyCleanup.removedData.title' | translate }}</h2>
+      <p class="rdc-subtitle">{{ 'cockpit.historyCleanup.removedData.subtitle' | translate }}</p>
+    </div>
+    <div
+      *ngIf="!metricsDisabled"
+      class="rdc-period-seg"
+      role="group"
+      [attr.aria-label]="'cockpit.historyCleanup.removedData.period.aria' | translate"
+    >
+      <button
+        *ngFor="let p of periods"
+        type="button"
+        class="rdc-period-btn"
+        [class.rdc-period-btn--active]="p === activePeriod"
+        [attr.aria-pressed]="p === activePeriod"
+        (click)="setPeriod(p)"
+      >
+        {{ 'cockpit.historyCleanup.removedData.period.' + p | translate }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Loading skeleton -->
+  <ng-container *ngIf="loading">
+    <div class="rdc-metric-grid">
+      <div *ngFor="let _ of [1,2,3,4]" class="rdc-metric-card rdc-skeleton">
+        <div class="rdc-skeleton-line rdc-skeleton-line--short"></div>
+        <div class="rdc-skeleton-line rdc-skeleton-line--tall"></div>
+      </div>
+    </div>
+    <div class="rdc-chart-area rdc-skeleton rdc-chart-area--skeleton"></div>
+  </ng-container>
+
+  <!-- Metrics disabled -->
+  <ng-container *ngIf="!loading && metricsDisabled">
+    <div class="rdc-empty-state rdc-empty-state--disabled" role="status">
+      <div class="rdc-empty-icon rdc-empty-icon--neutral" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="6" y1="20" x2="6" y2="10"/><line x1="11" y1="20" x2="11" y2="6"/><line x1="16" y1="20" x2="16" y2="14"/>
+          <line x1="2" y1="20" x2="20" y2="20"/>
+          <line x1="2" y1="2" x2="22" y2="22"/>
+        </svg>
+      </div>
+      <p class="rdc-empty-title">{{ 'cockpit.historyCleanup.removedData.metricsDisabled.title' | translate }}</p>
+      <p class="rdc-empty-desc">{{ 'cockpit.historyCleanup.removedData.metricsDisabled.description' | translate }}</p>
+    </div>
+  </ng-container>
+
+  <!-- Load error -->
+  <ng-container *ngIf="!loading && loadError">
+    <div class="rdc-empty-state rdc-empty-state--error" role="alert">
+      <div class="rdc-empty-icon rdc-empty-icon--error" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </div>
+      <p class="rdc-empty-title">{{ 'cockpit.historyCleanup.removedData.loadError.title' | translate }}</p>
+      <p class="rdc-empty-desc">{{ 'cockpit.historyCleanup.removedData.loadError.description' | translate }}</p>
+      <button type="button" class="rdc-retry-btn" (click)="retry()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+          <polyline points="23 4 23 10 17 10"/>
+          <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/>
+        </svg>
+        {{ 'cockpit.historyCleanup.removedData.retry' | translate }}
+      </button>
+    </div>
+  </ng-container>
+
+  <!-- Content -->
+  <ng-container *ngIf="!loading && !metricsDisabled && !loadError">
+    <!-- Metric cards -->
+    <div class="rdc-metric-grid">
+      <div *ngFor="let m of metrics" class="rdc-metric-card">
+        <div class="rdc-metric-top">
+          <div class="rdc-metric-icon" [style.background]="m.iconBg" [style.color]="m.color" aria-hidden="true">
+            <ng-container *ngIf="m.key === 'process'">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/>
+                <line x1="12" y1="8" x2="5" y2="16"/><line x1="12" y1="8" x2="19" y2="16"/>
+              </svg>
+            </ng-container>
+            <ng-container *ngIf="m.key === 'decision'">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                <line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/>
+                <line x1="9" y1="3" x2="9" y2="21"/>
+              </svg>
+            </ng-container>
+            <ng-container *ngIf="m.key === 'case'">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+            </ng-container>
+            <ng-container *ngIf="m.key === 'batch'">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                <polyline points="2 17 12 22 22 17"/>
+                <polyline points="2 12 12 17 22 12"/>
+              </svg>
+            </ng-container>
+          </div>
+          <span class="rdc-metric-label">{{ m.labelKey | translate }}</span>
+        </div>
+        <div class="rdc-metric-bottom">
+          <span class="rdc-metric-total">{{ m.total | number:'1.0-0' }}</span>
+          <span class="rdc-evolution-badge">
+            {{ m.evolutionDir === 'up' ? '↗' : m.evolutionDir === 'down' ? '↘' : '—' }}
+            {{ m.evolution }}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="rdc-chart-frame">
+      <div class="rdc-chart-area">
+        <canvas #chartCanvas role="img" [attr.aria-label]="chartAriaLabel"></canvas>
+        <div *ngIf="allZero" class="rdc-no-data">
+          {{ 'cockpit.historyCleanup.removedData.chart.noData' | translate }}
+        </div>
+      </div>
+    </div>
+  </ng-container>
+</section>
